@@ -45,7 +45,7 @@ The model takes about 20 of the 25 seconds. Retries hid the refused calls. With 
 | --- | --- |
 | The full service with a real open model | The real Anthropic API: I had no key. A bridge translates its format for vLLM and refuses what the API documentation says is refused |
 | Generated tests against known bugs | Large changes, and code that needs libraries: the container has only the JDK and JUnit |
-| 109 Java tests, 93.7% line coverage | The Azure and OpenShift deployments, and the self-review workflow |
+| 110 Java tests, 93.7% line coverage | The Azure and OpenShift deployments, and the self-review workflow |
 
 ## Run it
 

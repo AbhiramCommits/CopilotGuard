@@ -13,7 +13,7 @@ Each claim is backed by a file in this repository. The model was Qwen2.5-Coder 7
 3. **Load-tested the full pipeline with a real model**: p95 26.4 s with 5 users, and no failed reviews when 20% of model calls were
    refused (`perf/results/`).
 
-4. **109 Java tests with 93.7% line coverage**, including Testcontainers and WireMock, with a 75% gate in CI
+4. **110 Java tests with 93.7% line coverage**, including Testcontainers and WireMock, with a 75% gate in CI
    (`docs/coverage-report.md`).
 
 Do not use the earlier claim that recall rose from 0.50 to 1.00 across prompts. Those numbers were written by hand in the stub.

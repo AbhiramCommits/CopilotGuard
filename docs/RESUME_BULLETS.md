@@ -7,7 +7,7 @@ Each claim is backed by a file in this repository. The model was Qwen2.5-Coder 7
    accepted tests were right (`eval/quixbugs/results/summary.json`).
 
 2. **Measured the reviewer against programs with known bugs and fixes**, which showed that sending the changed files with the diff
-   raised accepted tests from 1 to 19 of 60 reviews, and that the model's review comments are unreliable: 4 of 30 described the real bug
+   raised accepted tests from 1 to 16 over 60 reviews with the same prompt, and that the model's review comments are unreliable: 4 of 30 described the real bug
    (`eval/quixbugs/results/`).
 
 3. **Load-tested the full pipeline with a real model**: p95 26.4 s with 5 users, and no failed reviews when 20% of model calls were

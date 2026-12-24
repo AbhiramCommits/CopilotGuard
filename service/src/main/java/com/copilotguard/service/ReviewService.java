@@ -7,6 +7,7 @@ import com.copilotguard.audit.BlockedSecretException;
 import com.copilotguard.audit.PromptRedactor;
 import com.copilotguard.audit.RedactionHit;
 import com.copilotguard.audit.RedactionResult;
+import com.copilotguard.config.CopilotGuardProperties;
 import com.copilotguard.conventions.ConventionViolation;
 import com.copilotguard.conventions.ConventionsLoader;
 import com.copilotguard.conventions.ConventionsValidator;
@@ -39,6 +40,7 @@ import com.copilotguard.prompt.PromptRenderer;
 import com.copilotguard.prompt.PromptTemplate;
 import com.copilotguard.prompt.PromptTemplateRegistry;
 import com.copilotguard.validation.GitHubWorkspaceProvider;
+import com.copilotguard.validation.SourceFiles;
 import com.copilotguard.validation.SyntheticWorkspaceProvider;
 import com.copilotguard.validation.TestValidationResult;
 import com.copilotguard.validation.TestValidator;
@@ -53,11 +55,16 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.yaml.snakeyaml.Yaml;
@@ -83,7 +90,12 @@ public class ReviewService {
     private final SyntheticWorkspaceProvider syntheticWorkspaceProvider;
     private final CostGuard costGuard;
     private final MeterRegistry meterRegistry;
+    private final CopilotGuardProperties properties;
     private final Yaml yaml = new Yaml();
+
+    /** A failing test is returned too, never as accepted: it may have found a bug. */
+    private static final Set<ValidationStatus> RETURNED_CONTENT =
+            EnumSet.of(ValidationStatus.PASSING, ValidationStatus.TEST_FAIL);
 
     public ReviewService(
             ReviewRunRepository reviewRunRepository,
@@ -103,7 +115,8 @@ public class ReviewService {
             GitHubWorkspaceProvider gitHubWorkspaceProvider,
             SyntheticWorkspaceProvider syntheticWorkspaceProvider,
             CostGuard costGuard,
-            MeterRegistry meterRegistry) {
+            MeterRegistry meterRegistry,
+            CopilotGuardProperties properties) {
         this.reviewRunRepository = reviewRunRepository;
         this.generatedTestRepository = generatedTestRepository;
         this.reviewCommentRepository = reviewCommentRepository;
@@ -122,6 +135,7 @@ public class ReviewService {
         this.syntheticWorkspaceProvider = syntheticWorkspaceProvider;
         this.costGuard = costGuard;
         this.meterRegistry = meterRegistry;
+        this.properties = properties;
     }
 
     public ReviewResponse createReview(ReviewRequest request) {
@@ -129,12 +143,12 @@ public class ReviewService {
         List<FilePatch> patches = diffParser.parse(source.diff());
         CopilotGuardConventions conventions = resolveConventions(request, source);
         PromptTemplate testTemplate =
-                templateRegistry.latest(
+                templateRegistry.resolve(
                         StringUtils.hasText(request.testPromptTemplateId())
                                 ? request.testPromptTemplateId()
                                 : "generate_tests");
         PromptTemplate reviewTemplate =
-                templateRegistry.latest(
+                templateRegistry.resolve(
                         StringUtils.hasText(request.reviewPromptTemplateId())
                                 ? request.reviewPromptTemplateId()
                                 : "review_diff");
@@ -151,7 +165,25 @@ public class ReviewService {
         Path workspace = null;
         List<String> degradations = new ArrayList<>();
         try {
-            RedactionResult redaction = promptRedactor.redact(source.diff());
+            if (StringUtils.hasText(source.cloneUrl()) || !request.sourceFiles().isEmpty()) {
+                workspace = prepareWorkspace(source);
+                SourceFiles.write(workspace, request.sourceFiles());
+            }
+            Map<String, String> changedSources = SourceFiles.readChanged(workspace, patches);
+            RedactionResult diffRedaction = promptRedactor.redact(source.diff());
+            RedactionResult sourceRedaction =
+                    changedSources.isEmpty()
+                            ? new RedactionResult("(not available)", List.of())
+                            : promptRedactor.redact(
+                                    renderSources(changedSources, request.sourceFiles()));
+            RedactionResult redaction =
+                    new RedactionResult(
+                            diffRedaction.redacted(),
+                            Stream.concat(
+                                            diffRedaction.hits().stream(),
+                                            sourceRedaction.hits().stream())
+                                    .distinct()
+                                    .toList());
             if (redaction.hasBlocker() && !request.allowRedactedSend()) {
                 failRun(run);
                 auditService.recordBlocked(run, redaction);
@@ -165,15 +197,22 @@ public class ReviewService {
                                 + ". Set allowRedactedSend=true to send redacted content.");
             }
 
+            List<FilePatch> redactedPatches = diffParser.parse(redaction.redacted());
             Map<String, Object> context =
                     Map.of(
+                            "sources", sourceRedaction.redacted(),
+                            "numberedDiff",
+                                    Objects.toString(
+                                            diffRenderer.renderNumbered(redactedPatches), ""),
                             "repo", source.repo(),
                             "baseSha", source.baseSha(),
                             "headSha", source.headSha(),
-                            "diff", diffRenderer.render(diffParser.parse(redaction.redacted())),
+                            "diff", diffRenderer.render(redactedPatches),
                             "conventions", conventionsToText(conventions));
 
             BigDecimal spent = BigDecimal.ZERO;
+            long repairTokensIn = 0;
+            long repairTokensOut = 0;
             TestGenerationResult testResult = null;
             ReviewGenerationResult reviewResult = null;
 
@@ -215,24 +254,55 @@ public class ReviewService {
             }
 
             List<GeneratedTestFile> files = testResult != null ? testResult.files() : List.of();
-            workspace = files.isEmpty() ? null : prepareWorkspace(source);
+            if (workspace == null && !files.isEmpty()) {
+                workspace = prepareWorkspace(source);
+            }
             List<TestValidationResult> validationResults =
-                    workspace == null
+                    files.isEmpty()
                             ? List.of()
-                            : testValidator.validate(new ValidationRequest(workspace, files));
-            List<GeneratedTest> tests = persistTests(run, testResult, validationResults);
+                            : testValidator.validate(
+                                    new ValidationRequest(
+                                            workspace,
+                                            files,
+                                            SourceFiles.changedClasses(patches, changedSources)));
+            for (int attempt = 0; attempt < repairAttempts(); attempt++) {
+                Repair repair =
+                        repairCompileErrors(
+                                run,
+                                validationResults,
+                                context,
+                                workspace,
+                                SourceFiles.changedClasses(patches, changedSources),
+                                spent,
+                                degradations);
+                validationResults = repair.results();
+                spent = repair.spent();
+                repairTokensIn += repair.tokensIn();
+                repairTokensOut += repair.tokensOut();
+            }
+            files = withRepairs(files, validationResults);
+            List<GeneratedTest> tests = persistTests(run, testResult, files, validationResults);
+            boolean hasFailingTest =
+                    validationResults.stream()
+                            .anyMatch(result -> result.status() == ValidationStatus.TEST_FAIL);
+            CommentGrounding.Result grounded =
+                    CommentGrounding.check(
+                            reviewResult == null ? List.of() : reviewResult.comments(), patches);
             List<ReviewComment> comments =
                     persistComments(
-                            run, reviewResult, conventionsValidator.validate(files, conventions));
+                            run,
+                            grounded.kept(),
+                            hasFailingTest,
+                            conventionsValidator.validate(files, conventions));
 
-            run.setTokenInput(tokensIn(testResult, reviewResult));
-            run.setTokenOutput(tokensOut(testResult, reviewResult));
+            run.setTokenInput(tokensIn(testResult, reviewResult) + repairTokensIn);
+            run.setTokenOutput(tokensOut(testResult, reviewResult) + repairTokensOut);
             run.setCostUsd(spent);
             run.setStatus(
                     degradations.isEmpty() ? ReviewRunStatus.SUCCEEDED : ReviewRunStatus.PARTIAL);
             reviewRunRepository.save(run);
             meterRegistry.counter("copilotguard.reviews.succeeded").increment();
-            return toResponse(run, tests, comments, files, degradations);
+            return toResponse(run, tests, comments, grounded.discarded(), files, degradations);
         } catch (CostLimitExceededException ex) {
             failRun(run);
             meterRegistry.counter("copilotguard.reviews.failed").increment();
@@ -263,6 +333,83 @@ public class ReviewService {
             TestGenerationResult testResult, ReviewGenerationResult reviewResult) {
         return (long) (testResult == null ? 0 : testResult.usage().tokensOut())
                 + (reviewResult == null ? 0 : reviewResult.usage().tokensOut());
+    }
+
+    private int repairAttempts() {
+        return properties.validation() == null ? 0 : properties.validation().repairAttempts();
+    }
+
+    private static List<GeneratedTestFile> withRepairs(
+            List<GeneratedTestFile> files, List<TestValidationResult> results) {
+        return results.isEmpty()
+                ? files
+                : results.stream().map(TestValidationResult::test).toList();
+    }
+
+    /** Sends each test that does not compile back to the model once, with the compiler output. */
+    private Repair repairCompileErrors(
+            ReviewRun run,
+            List<TestValidationResult> results,
+            Map<String, Object> context,
+            Path workspace,
+            Set<String> changedClasses,
+            BigDecimal spentSoFar,
+            List<String> degradations) {
+        PromptTemplate template = templateRegistry.latest("repair_test");
+        List<TestValidationResult> repaired = new ArrayList<>(results);
+        BigDecimal spent = spentSoFar;
+        long tokensIn = 0;
+        long tokensOut = 0;
+        for (int i = 0; i < results.size(); i++) {
+            TestValidationResult failed = results.get(i);
+            if (failed.status() != ValidationStatus.COMPILE_FAIL) {
+                continue;
+            }
+            // javac quotes source lines from the workspace, which has not been redacted.
+            RedactionResult error = promptRedactor.redact(failed.detail());
+            Map<String, Object> repairContext = new HashMap<>(context);
+            repairContext.put("path", failed.test().path());
+            repairContext.put("test", failed.test().content());
+            repairContext.put("error", error.redacted());
+            String prompt = promptRenderer.render(template, repairContext);
+            try {
+                costGuard.verifyWithinBudget(spent);
+                TestGenerationResult result = llmClient.generateTests(prompt);
+                spent = spent.add(result.usage().costUsd());
+                tokensIn += result.usage().tokensIn();
+                tokensOut += result.usage().tokensOut();
+                auditService.record(
+                        run,
+                        template,
+                        prompt,
+                        result.rawResponse(),
+                        result.model(),
+                        result.latencyMs(),
+                        result.usage(),
+                        error.hits());
+                GeneratedTestFile test =
+                        new GeneratedTestFile(
+                                failed.test().path(), result.files().get(0).content());
+                repaired.set(
+                        i,
+                        testValidator
+                                .validate(
+                                        new ValidationRequest(
+                                                workspace, List.of(test), changedClasses))
+                                .get(0));
+            } catch (LlmException ex) {
+                degradations.add("test repair unavailable: " + ex.getMessage());
+            }
+        }
+        return new Repair(List.copyOf(repaired), spent, tokensIn, tokensOut);
+    }
+
+    private static String renderSources(Map<String, String> changed, Map<String, String> provided) {
+        Map<String, String> sources = new LinkedHashMap<>(changed);
+        provided.forEach(sources::putIfAbsent);
+        return sources.entrySet().stream()
+                .map(entry -> "### " + entry.getKey() + "\n```java\n" + entry.getValue() + "\n```")
+                .collect(Collectors.joining("\n"));
     }
 
     private Path prepareWorkspace(DiffSource source) {
@@ -307,6 +454,7 @@ public class ReviewService {
     private List<GeneratedTest> persistTests(
             ReviewRun run,
             TestGenerationResult result,
+            List<GeneratedTestFile> files,
             List<TestValidationResult> validationResults) {
         if (result == null) {
             return List.of();
@@ -317,7 +465,7 @@ public class ReviewService {
                                 Collectors.toMap(
                                         v -> v.test().path(), Function.identity(), (a, b) -> a));
         List<GeneratedTest> saved = new ArrayList<>();
-        for (GeneratedTestFile file : result.files()) {
+        for (GeneratedTestFile file : files) {
             TestValidationResult validation = byPath.get(file.path());
             GeneratedTest test = new GeneratedTest();
             test.setReviewRunId(run.getId());
@@ -339,7 +487,7 @@ public class ReviewService {
                         test.setCompileStatus(CompileStatus.SUCCESS);
                         test.setPassStatus(PassStatus.FAILED);
                     }
-                    case PASSING -> {
+                    case PASSING, VACUOUS -> {
                         test.setCompileStatus(CompileStatus.SUCCESS);
                         test.setPassStatus(PassStatus.PASSED);
                     }
@@ -355,24 +503,27 @@ public class ReviewService {
     }
 
     private List<ReviewComment> persistComments(
-            ReviewRun run, ReviewGenerationResult result, List<ConventionViolation> violations) {
+            ReviewRun run,
+            List<ReviewCommentSuggestion> suggestions,
+            boolean hasFailingTest,
+            List<ConventionViolation> violations) {
         List<ReviewComment> saved = new ArrayList<>();
-        if (result != null) {
-            for (ReviewCommentSuggestion suggestion : result.comments()) {
-                ReviewComment comment = new ReviewComment();
-                comment.setReviewRunId(run.getId());
-                comment.setFilePath(suggestion.file());
-                comment.setLine(suggestion.line());
-                comment.setSeverity(suggestion.severity());
-                comment.setCategory(suggestion.category());
-                String body = suggestion.body();
-                if (suggestion.suggestedFix() != null && !suggestion.suggestedFix().isBlank()) {
-                    body = body + "\n\nSuggested fix: " + suggestion.suggestedFix();
-                }
-                comment.setBody(body);
-                comment.setHumanVerdict(HumanVerdict.PENDING);
-                saved.add(reviewCommentRepository.save(comment));
+        for (ReviewCommentSuggestion suggestion : suggestions) {
+            ReviewComment comment = new ReviewComment();
+            comment.setReviewRunId(run.getId());
+            comment.setFilePath(suggestion.file());
+            comment.setLine(suggestion.line());
+            comment.setSeverity(suggestion.severity());
+            comment.setCategory(suggestion.category());
+            String body = suggestion.body();
+            if (suggestion.suggestedFix() != null && !suggestion.suggestedFix().isBlank()) {
+                body = body + "\n\nSuggested fix: " + suggestion.suggestedFix();
             }
+            comment.setBody(body);
+            comment.setSupportedByFailingTest(
+                    hasFailingTest && suggestion.category() == CommentCategory.BUG);
+            comment.setHumanVerdict(HumanVerdict.PENDING);
+            saved.add(reviewCommentRepository.save(comment));
         }
         for (ConventionViolation violation : violations) {
             ReviewComment comment = new ReviewComment();
@@ -401,6 +552,7 @@ public class ReviewService {
             ReviewRun run,
             List<GeneratedTest> tests,
             List<ReviewComment> comments,
+            List<String> discardedComments,
             List<GeneratedTestFile> generatedFiles,
             List<String> degradations) {
         Map<String, String> contentByPath =
@@ -430,7 +582,7 @@ public class ReviewService {
                                                 t.getValidationStatus().name(),
                                                 t.getValidationStatus() == ValidationStatus.PASSING,
                                                 t.getValidationDetail(),
-                                                t.getValidationStatus() == ValidationStatus.PASSING
+                                                RETURNED_CONTENT.contains(t.getValidationStatus())
                                                         ? contentByPath.get(t.getFilePath())
                                                         : null))
                         .toList(),
@@ -443,8 +595,10 @@ public class ReviewService {
                                                 c.getLine(),
                                                 c.getSeverity().name(),
                                                 c.getCategory().name(),
-                                                c.getBody()))
+                                                c.getBody(),
+                                                c.isSupportedByFailingTest()))
                         .toList(),
+                discardedComments,
                 List.copyOf(degradations));
     }
 
@@ -463,6 +617,9 @@ public class ReviewService {
             // best effort cleanup
         }
     }
+
+    private record Repair(
+            List<TestValidationResult> results, BigDecimal spent, long tokensIn, long tokensOut) {}
 
     private record DiffSource(
             String repo, String baseSha, String headSha, String cloneUrl, String diff) {}

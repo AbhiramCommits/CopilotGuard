@@ -14,10 +14,13 @@ class PromptTemplateRegistryTest {
 
         PromptTemplate generate = registry.latest("generate_tests");
         assertThat(generate.id()).isEqualTo("generate_tests");
-        assertThat(generate.version()).isEqualTo("v1");
+        assertThat(generate.version()).isEqualTo("v2");
         assertThat(generate.purpose()).isEqualTo(PromptPurpose.TEST_GEN);
         assertThat(generate.changelog()).isNotBlank();
         assertThat(generate.content()).contains("{{diff}}");
+
+        assertThat(registry.resolve("generate_tests")).isEqualTo(generate);
+        assertThat(registry.resolve("generate_tests:v1").version()).isEqualTo("v1");
 
         PromptTemplate review = registry.latest("review_diff");
         assertThat(review.purpose()).isEqualTo(PromptPurpose.REVIEW);
@@ -45,6 +48,7 @@ class PromptTemplateRegistryTest {
                                 "baseSha", "abc123",
                                 "headSha", "def456",
                                 "diff", "--- a/Foo.java\n+++ b/Foo.java\n@@ -1 +1 @@\n-x\n+y\n",
+                                "sources", "class Foo {}",
                                 "conventions", "bannedApis: []\n"));
 
         assertThat(rendered).contains("acme/widgets");

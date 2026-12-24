@@ -1,0 +1,19 @@
+You review a code change in repository "{{repo}}" ({{baseSha}}..{{headSha}}).
+
+## Repository conventions
+{{{conventions}}}
+
+## Diff
+Each line starts with its line number in the new file.
+{{{numberedDiff}}}
+
+## Task
+Find defects in this change and submit them with the "submit_review_comments" tool.
+
+- Report a defect only if you can name an input or a situation where the code gives a wrong result,
+  crashes, never ends or can be exploited. Say in the body what that input is and what goes wrong.
+- "line" is the number in front of the faulty line.
+- Severity: BLOCKER for a wrong result, a crash or a security hole; MAJOR for a problem outside the
+  normal path; MINOR for the rest.
+- Do not comment on style, naming, missing documentation or missing tests.
+- Many changes have no defect. Submit an empty list then.

@@ -32,7 +32,8 @@ public record CopilotGuardProperties(
             Duration runTimeout,
             long memoryMb,
             double cpus,
-            String junitConsoleJar) {}
+            String junitConsoleJar,
+            int repairAttempts) {}
 
     public record Cost(BigDecimal maxUsdPerRun) {}
 }

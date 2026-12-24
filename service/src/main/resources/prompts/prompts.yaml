@@ -29,3 +29,18 @@ templates:
     purpose: review
     file: review_diff_cot/v1.mustache
     changelog: "Chain-of-thought review template with severity rubric and self-check step."
+  - id: generate_tests
+    version: v2
+    purpose: test-gen
+    file: generate_tests/v2.mustache
+    changelog: "Shows the full changed files, names the libraries the sandbox has, asks for intended rather than current behaviour."
+  - id: review_diff
+    version: v2
+    purpose: review
+    file: review_diff/v2.mustache
+    changelog: "Numbers the diff lines, asks for an input that shows each defect, allows an empty review."
+  - id: repair_test
+    version: v1
+    purpose: test-gen
+    file: repair_test/v1.mustache
+    changelog: "One more try for a test that did not compile, with the compiler's message."

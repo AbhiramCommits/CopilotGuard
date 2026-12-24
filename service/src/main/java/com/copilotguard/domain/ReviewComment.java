@@ -45,4 +45,7 @@ public class ReviewComment {
     @Enumerated(EnumType.STRING)
     @Column(name = "human_verdict", length = 32)
     private HumanVerdict humanVerdict;
+
+    @Column(name = "supported_by_failing_test", nullable = false)
+    private boolean supportedByFailingTest;
 }

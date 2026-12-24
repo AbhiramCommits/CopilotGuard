@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,10 @@ public class AnthropicLlmClient implements LlmClient {
             "You are CopilotGuard, an expert test author and code reviewer.";
     private static final String TEST_TOOL = "submit_tests";
     private static final String REVIEW_TOOL = "submit_review_comments";
+
+    /** Stop reasons whose tool input is missing or cut off. */
+    private static final Set<String> UNUSABLE_STOP_REASONS =
+            Set.of("max_tokens", "refusal", "schema_enforcement_failed");
 
     private final RestClient restClient;
     private final CopilotGuardProperties properties;
@@ -200,15 +205,19 @@ public class AnthropicLlmClient implements LlmClient {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("model", properties.anthropic().model());
         body.put("max_tokens", properties.anthropic().maxTokens());
-        body.put("system", SYSTEM_PROMPT);
+        body.put(
+                "system",
+                SYSTEM_PROMPT + " Always answer by calling the \"" + toolName + "\" tool once.");
         ArrayNode messages = body.putArray("messages");
         ObjectNode user = messages.addObject();
         user.put("role", "user");
         user.put("content", prompt);
         body.set("tools", objectMapper.createArrayNode().add(tool));
         ObjectNode toolChoice = body.putObject("tool_choice");
-        toolChoice.put("type", "tool");
-        toolChoice.put("name", toolName);
+        // Current Claude models answer 400 to a forced tool, so the prompt names the tool and
+        // parse() rejects a response without it.
+        toolChoice.put("type", "auto");
+        toolChoice.put("disable_parallel_tool_use", true);
         try {
             return objectMapper.writeValueAsString(body);
         } catch (JsonProcessingException ex) {
@@ -223,6 +232,10 @@ public class AnthropicLlmClient implements LlmClient {
             root = objectMapper.readTree(responseBody);
         } catch (JsonProcessingException ex) {
             throw new LlmException("unparseable Anthropic response", ex);
+        }
+        String stopReason = root.path("stop_reason").asText("");
+        if (UNUSABLE_STOP_REASONS.contains(stopReason)) {
+            throw new LlmException("model stopped with '" + stopReason + "', output discarded");
         }
         JsonNode toolInput = null;
         for (JsonNode block : root.path("content")) {
@@ -271,14 +284,17 @@ public class AnthropicLlmClient implements LlmClient {
         ObjectNode tool = objectMapper.createObjectNode();
         tool.put("name", TEST_TOOL);
         tool.put("description", "Submit generated JUnit 5 test source files");
+        tool.put("strict", true);
         ObjectNode schema = tool.putObject("input_schema");
         schema.put("type", "object");
+        schema.put("additionalProperties", false);
         schema.set("required", objectMapper.createArrayNode().add("files"));
         ObjectNode properties = schema.putObject("properties");
         ObjectNode files = properties.putObject("files");
         files.put("type", "array");
         ObjectNode items = files.putObject("items");
         items.put("type", "object");
+        items.put("additionalProperties", false);
         items.set("required", objectMapper.createArrayNode().add("path").add("content"));
         ObjectNode itemProps = items.putObject("properties");
         itemProps.putObject("path").put("type", "string");
@@ -290,25 +306,29 @@ public class AnthropicLlmClient implements LlmClient {
         ObjectNode tool = objectMapper.createObjectNode();
         tool.put("name", REVIEW_TOOL);
         tool.put("description", "Submit structured review comments");
+        tool.put("strict", true);
         ObjectNode schema = tool.putObject("input_schema");
         schema.put("type", "object");
+        schema.put("additionalProperties", false);
         schema.set("required", objectMapper.createArrayNode().add("comments"));
         ObjectNode properties = schema.putObject("properties");
         ObjectNode comments = properties.putObject("comments");
         comments.put("type", "array");
         ObjectNode items = comments.putObject("items");
         items.put("type", "object");
+        items.put("additionalProperties", false);
         items.set(
                 "required",
                 objectMapper
                         .createArrayNode()
                         .add("file")
+                        .add("line")
                         .add("severity")
                         .add("category")
                         .add("body"));
         ObjectNode itemProps = items.putObject("properties");
         itemProps.putObject("file").put("type", "string");
-        itemProps.putArray("line").add("integer").add("null");
+        itemProps.putObject("line").putArray("type").add("integer").add("null");
         ObjectNode severity = itemProps.putObject("severity");
         severity.put("type", "string");
         severity.set(

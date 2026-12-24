@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.copilotguard.config.CopilotGuardProperties;
 import com.copilotguard.domain.CommentCategory;
 import com.copilotguard.domain.Severity;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -118,6 +119,44 @@ class AnthropicLlmClientTest {
                                         .withBody(reviewResponse(false))));
         WM.resetRequests();
         assertThat(client(3).reviewDiff("prompt").comments()).isEmpty();
+    }
+
+    @Test
+    void requestsFollowTheMessagesApiRules() throws Exception {
+        WM.stubFor(
+                post(urlEqualTo("/v1/messages"))
+                        .willReturn(
+                                aResponse()
+                                        .withHeader("Content-Type", "application/json")
+                                        .withBody(reviewResponse(true))));
+
+        JsonNode request = MAPPER.readTree(client(1).reviewDiff("prompt").rawRequest());
+
+        assertThat(request.at("/tool_choice/type").asText()).isEqualTo("auto");
+        JsonNode item = request.at("/tools/0/input_schema/properties/comments/items");
+        assertThat(request.at("/tools/0/strict").asBoolean()).isTrue();
+        assertThat(item.path("additionalProperties").asBoolean(true)).isFalse();
+        assertThat(item.at("/properties/line/type"))
+                .extracting(JsonNode::asText)
+                .containsExactly("integer", "null");
+    }
+
+    @Test
+    void discardsOutputThatWasCutOff() {
+        WM.stubFor(
+                post(urlEqualTo("/v1/messages"))
+                        .willReturn(
+                                aResponse()
+                                        .withHeader("Content-Type", "application/json")
+                                        .withBody(
+                                                testsResponse()
+                                                        .replace(
+                                                                "\"stop_reason\":\"tool_use\"",
+                                                                "\"stop_reason\":\"max_tokens\""))));
+
+        assertThatThrownBy(() -> client(1).generateTests("prompt"))
+                .isInstanceOf(LlmException.class)
+                .hasMessageContaining("max_tokens");
     }
 
     @Test

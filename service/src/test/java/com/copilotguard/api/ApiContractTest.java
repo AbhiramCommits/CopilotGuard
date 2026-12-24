@@ -111,7 +111,8 @@ class ApiContractTest {
                                         "class FooTest {}")),
                         List.of(
                                 new ReviewResponse.CommentSummary(
-                                        1L, "Foo.java", 3, "BLOCKER", "BUG", "bad")),
+                                        1L, "Foo.java", 3, "BLOCKER", "BUG", "bad", true)),
+                        List.of(),
                         List.of());
         when(reviewService.createReview(any())).thenReturn(response);
 

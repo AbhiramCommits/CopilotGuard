@@ -9,13 +9,16 @@ class ServiceClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
-    def create_review(self, diff, conventions_yaml, test_template, review_template):
+    def create_review(
+        self, diff, conventions_yaml, test_template, review_template, source_files=None
+    ):
         payload = {
             "diff": diff,
             "conventions": conventions_yaml,
             "allowRedactedSend": False,
             "testPromptTemplateId": test_template,
             "reviewPromptTemplateId": review_template,
+            "sourceFiles": source_files or {},
         }
         start = time.monotonic()
         try:

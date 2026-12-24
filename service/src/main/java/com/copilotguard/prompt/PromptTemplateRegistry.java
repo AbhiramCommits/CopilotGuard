@@ -64,6 +64,14 @@ public class PromptTemplateRegistry {
         return template;
     }
 
+    /** Finds a template by {@code id} (its latest version) or {@code id:version}. */
+    public PromptTemplate resolve(String reference) {
+        int colon = reference.indexOf(':');
+        return colon < 0
+                ? latest(reference)
+                : get(reference.substring(0, colon), reference.substring(colon + 1));
+    }
+
     public PromptTemplate latest(String id) {
         PromptTemplate template = latest.get(id);
         if (template == null) {

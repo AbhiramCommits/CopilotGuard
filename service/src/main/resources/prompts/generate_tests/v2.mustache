@@ -1,0 +1,25 @@
+You write JUnit 5 tests for a code change in repository "{{repo}}" ({{baseSha}}..{{headSha}}).
+
+## Repository conventions
+{{{conventions}}}
+
+## Changed files, after the change
+{{{sources}}}
+
+## Diff
+{{{diff}}}
+
+## Task
+Write one test class per changed class and submit it with the "submit_tests" tool.
+
+- Work out what each changed method is meant to do from its name, signature and comments. Assert that
+  intended result, with values you work out yourself. The change may contain a bug: do not copy what the
+  code does into the expected value.
+- Cover a normal case, the smallest case (empty, zero or one element) and one case with repeated or
+  boundary values.
+- Call the changed code in every test and assert on what it returns or changes.
+- Use only the classes shown above, the JDK and JUnit 5 (org.junit.jupiter.api). Mockito, Spring and
+  other libraries are not available.
+- Match the package, the method names, the parameter types and the static or instance form exactly, and
+  import every class you use.
+- Path: src/test/java/<package as folders>/<ClassName>Test.java

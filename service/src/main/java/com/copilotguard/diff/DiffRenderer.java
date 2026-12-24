@@ -8,6 +8,15 @@ import org.springframework.stereotype.Component;
 public class DiffRenderer {
 
     public String render(List<FilePatch> patches) {
+        return render(patches, false);
+    }
+
+    /** Same diff with the new line number in front of each line, so a model need not count. */
+    public String renderNumbered(List<FilePatch> patches) {
+        return render(patches, true);
+    }
+
+    private String render(List<FilePatch> patches, boolean numbered) {
         StringBuilder sb = new StringBuilder();
         for (FilePatch patch : patches) {
             String path =
@@ -31,6 +40,12 @@ public class DiffRenderer {
                                 case REMOVE -> '-';
                                 case CONTEXT -> ' ';
                             };
+                    if (numbered) {
+                        sb.append(
+                                line.newLine() == null
+                                        ? "     "
+                                        : String.format(Locale.ROOT, "%4d ", line.newLine()));
+                    }
                     sb.append(prefix).append(line.content()).append('\n');
                 }
             }

@@ -42,6 +42,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -184,6 +185,7 @@ class ReviewPipelineIntegrationTest {
         registry.add("copilotguard.github.base-url", WM::baseUrl);
         registry.add("copilotguard.github.raw-base-url", WM::baseUrl);
         registry.add("copilotguard.github.token", () -> "");
+        registry.add("copilotguard.validation.repair-attempts", () -> "0");
         registry.add(
                 "copilotguard.validation.junit-console-jar",
                 ReviewPipelineIntegrationTest::junitConsoleJar);
@@ -244,7 +246,7 @@ class ReviewPipelineIntegrationTest {
         assertThat(body).isNotNull();
         assertThat(body.status()).isEqualTo("SUCCEEDED");
         assertThat(body.repo()).isEqualTo("local");
-        assertThat(body.promptTemplateId()).isEqualTo("generate_tests:v1");
+        assertThat(body.promptTemplateId()).isEqualTo("generate_tests:v2");
         assertThat(body.generatedTests()).hasSize(2);
         assertThat(body.generatedTests())
                 .anySatisfy(
@@ -260,14 +262,14 @@ class ReviewPipelineIntegrationTest {
                 .anySatisfy(
                         test -> {
                             assertThat(test.filePath()).contains("CalculatorIT");
-                            assertThat(test.validationStatus()).isEqualTo("PASSING");
-                            assertThat(test.accepted()).isTrue();
-                            assertThat(test.content()).contains("class CalculatorIT");
+                            assertThat(test.validationStatus()).isEqualTo("VACUOUS");
+                            assertThat(test.accepted()).isFalse();
+                            assertThat(test.content()).isNull();
                         });
         assertThat(body.comments()).hasSize(3);
         assertThat(body.tokenInput()).isEqualTo(2100);
         assertThat(body.tokenOutput()).isEqualTo(1100);
-        assertThat(body.costUsd()).isEqualByComparingTo(new BigDecimal("0.0228"));
+        assertThat(body.costUsd()).isEqualByComparingTo(new BigDecimal("0.0152"));
 
         ReviewRun run = reviewRunRepository.findAll().get(0);
         assertThat(run.getStatus()).isEqualTo(ReviewRunStatus.SUCCEEDED);
@@ -290,7 +292,7 @@ class ReviewPipelineIntegrationTest {
                             assertThat(test.getCompileStatus()).isEqualTo(CompileStatus.SUCCESS);
                             assertThat(test.getPassStatus()).isEqualTo(PassStatus.PASSED);
                             assertThat(test.getValidationStatus())
-                                    .isEqualTo(ValidationStatus.PASSING);
+                                    .isEqualTo(ValidationStatus.VACUOUS);
                         });
 
         List<ReviewComment> comments = reviewCommentRepository.findAll();
@@ -320,6 +322,50 @@ class ReviewPipelineIntegrationTest {
     }
 
     @Test
+    void sourceFilesMakeGeneratedTestsCompileAndReachThePrompt() {
+        String source =
+                String.join(
+                        "\n",
+                        "package com.example;",
+                        "public class Calculator {",
+                        "    // owner: other@example.com",
+                        "    public int add(int a, int b) { return a + b; }",
+                        "    public int subtract(int a, int b) { return a - b; }",
+                        "}");
+        ReviewResponse body =
+                restTemplate
+                        .postForEntity(
+                                "/api/v1/reviews",
+                                new ReviewRequest(
+                                        SAMPLE_DIFF,
+                                        null,
+                                        null,
+                                        null,
+                                        CONVENTIONS_YAML,
+                                        false,
+                                        null,
+                                        null,
+                                        Map.of(
+                                                "src/main/java/com/example/Calculator.java",
+                                                source)),
+                                ReviewResponse.class)
+                        .getBody();
+
+        assertThat(body).isNotNull();
+        assertThat(body.generatedTests())
+                .extracting(ReviewResponse.TestSummary::validationStatus)
+                .containsExactly("PASSING", "VACUOUS");
+        assertThat(promptAuditRepository.findAll())
+                .filteredOn(audit -> audit.getTemplateId().equals("generate_tests"))
+                .singleElement()
+                .satisfies(
+                        audit ->
+                                assertThat(audit.getRedactedPrompt())
+                                        .contains("owner: [REDACTED:EMAIL:1]")
+                                        .doesNotContain("other@example.com"));
+    }
+
+    @Test
     void auditEndpointReturnsTrailAndVerdicts() {
         restTemplate.postForEntity(
                 "/api/v1/reviews",
@@ -342,12 +388,12 @@ class ReviewPipelineIntegrationTest {
                         entry -> {
                             assertThat(entry.redactedPrompt()).doesNotContain("dev@example.com");
                             assertThat(entry.redactionHits()).contains("email");
-                            assertThat(entry.templateVersion()).isEqualTo("v1");
+                            assertThat(entry.templateVersion()).isEqualTo("v2");
                         });
         assertThat(trail.verdicts()).hasSize(2);
         assertThat(trail.verdicts())
                 .extracting(AuditTrailResponse.VerdictEntry::validationStatus)
-                .containsExactlyInAnyOrder("COMPILE_FAIL", "PASSING");
+                .containsExactlyInAnyOrder("COMPILE_FAIL", "VACUOUS");
     }
 
     @Test
@@ -415,7 +461,7 @@ class ReviewPipelineIntegrationTest {
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
-                                matchingJsonPath("$.tool_choice.name", equalTo("submit_tests")))
+                                matchingJsonPath("$.tools[0].name", equalTo("submit_tests")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -429,7 +475,7 @@ class ReviewPipelineIntegrationTest {
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments")))
+                                        "$.tools[0].name", equalTo("submit_review_comments")))
                         .inScenario("rate-limit")
                         .whenScenarioStateIs(Scenario.STARTED)
                         .willReturn(
@@ -444,7 +490,7 @@ class ReviewPipelineIntegrationTest {
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments")))
+                                        "$.tools[0].name", equalTo("submit_review_comments")))
                         .inScenario("rate-limit")
                         .whenScenarioStateIs("retry-1")
                         .willReturn(
@@ -471,7 +517,7 @@ class ReviewPipelineIntegrationTest {
                 postRequestedFor(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments"))));
+                                        "$.tools[0].name", equalTo("submit_review_comments"))));
     }
 
     @Test
@@ -514,7 +560,7 @@ class ReviewPipelineIntegrationTest {
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
-                                matchingJsonPath("$.tool_choice.name", equalTo("submit_tests")))
+                                matchingJsonPath("$.tools[0].name", equalTo("submit_tests")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -528,7 +574,7 @@ class ReviewPipelineIntegrationTest {
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments")))
+                                        "$.tools[0].name", equalTo("submit_review_comments")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -592,7 +638,7 @@ class ReviewPipelineIntegrationTest {
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
-                                matchingJsonPath("$.tool_choice.name", equalTo("submit_tests")))
+                                matchingJsonPath("$.tools[0].name", equalTo("submit_tests")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -606,7 +652,7 @@ class ReviewPipelineIntegrationTest {
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments")))
+                                        "$.tools[0].name", equalTo("submit_review_comments")))
                         .willReturn(
                                 aResponse()
                                         .withStatus(500)
@@ -723,7 +769,7 @@ class ReviewPipelineIntegrationTest {
         assertThat(summaryResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
         MetricsSummary metrics = summaryResponse.getBody();
         assertThat(metrics).isNotNull();
-        assertThat(metrics.generatedTestPassRate()).isEqualTo(0.5);
+        assertThat(metrics.generatedTestPassRate()).isZero();
         assertThat(metrics.humanOverrideRate()).isEqualTo(1.0 / 3.0);
         assertThat(metrics.meanTokenCostPerReview()).isGreaterThan(0);
         assertThat(metrics.rejectionReasons())
@@ -826,7 +872,7 @@ class ReviewPipelineIntegrationTest {
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
-                                matchingJsonPath("$.tool_choice.name", equalTo("submit_tests")))
+                                matchingJsonPath("$.tools[0].name", equalTo("submit_tests")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -835,7 +881,7 @@ class ReviewPipelineIntegrationTest {
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments")))
+                                        "$.tools[0].name", equalTo("submit_review_comments")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")

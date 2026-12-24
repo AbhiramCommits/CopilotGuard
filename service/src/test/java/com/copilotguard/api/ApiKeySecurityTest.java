@@ -65,6 +65,7 @@ class ApiKeySecurityTest {
                                 BigDecimal.ZERO,
                                 List.of(),
                                 List.of(),
+                                List.of(),
                                 List.of()));
 
         String body = "{\"diff\":" + toJson(VALID_DIFF) + "}";

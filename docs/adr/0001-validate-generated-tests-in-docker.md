@@ -26,7 +26,8 @@ repository:
 - **RUN**: the compiled tests are executed twice via the JUnit console launcher and the
   Surefire-style XML reports are parsed.
 - Classification: `COMPILE_FAIL`, `TEST_FAIL`, `FLAKY` (differing result across the two
-  runs), or `PASSING`.
+  runs), `VACUOUS` (passes, but asserts nothing or never runs a changed class) or `PASSING`.
+- A test that does not compile goes back to the model once with the compiler output.
 
 Only `PASSING` tests are returned as accepted output. Rejected tests are persisted with
 their failure reason and surfaced to the caller. The container is sandboxed: no network,
@@ -34,10 +35,10 @@ read-only root filesystem, CPU/memory limits, and a wall-clock timeout that kill
 
 ## Consequences
 
-- The pipeline can guarantee "tests that compile and pass" rather than "tests the model
-  claims pass". This is the hard trust boundary of the product.
+- The pipeline can guarantee that a test compiles, passes, asserts something and runs the changed
+  code. It cannot guarantee that the expected value is right: a test can lock in a bug.
 - Every review pays the cost of container startup plus compile/run time (~2-10s).
 - Validation requires Docker on the service host and a checkout of the target repo
-  (cloned at the PR head SHA; raw diffs use a synthetic workspace and can only validate
-  self-contained tests).
+  (cloned at the PR head SHA). For a raw diff the caller sends the changed files in `sourceFiles`;
+  without them no test can be accepted.
 - FLAKY classification catches nondeterministic tests before they reach developers.

@@ -101,7 +101,8 @@ class ReviewServiceCostCeilingTest {
                         gitHubWorkspaceProvider,
                         syntheticWorkspaceProvider,
                         costGuard,
-                        new SimpleMeterRegistry());
+                        new SimpleMeterRegistry(),
+                        properties);
     }
 
     @Test
@@ -235,7 +236,7 @@ class ReviewServiceCostCeilingTest {
         when(promptRedactor.redact(anyString()))
                 .thenReturn(new RedactionResult(SAMPLE_DIFF, List.of()));
         when(conventionsLoader.parse(anyString())).thenReturn(ConventionsLoader.defaults());
-        when(templateRegistry.latest("generate_tests"))
+        when(templateRegistry.resolve("generate_tests"))
                 .thenReturn(
                         new PromptTemplate(
                                 "generate_tests",
@@ -243,7 +244,7 @@ class ReviewServiceCostCeilingTest {
                                 com.copilotguard.prompt.PromptPurpose.TEST_GEN,
                                 "c",
                                 "t"));
-        when(templateRegistry.latest("review_diff"))
+        when(templateRegistry.resolve("review_diff"))
                 .thenReturn(
                         new PromptTemplate(
                                 "review_diff",

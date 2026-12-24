@@ -36,7 +36,26 @@ services:
       POSTGRES_PASSWORD: copilotguard
       MONGO_URI: mongodb://mongo:27017/copilotguard
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com}
+      # Test containers are started by the host's Docker, which mounts folders of the host. So the
+      # service's temporary folder must have the same path inside and outside this container.
+      JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/tmp/copilotguard
+      JUNIT_CONSOLE_JAR: /tmp/copilotguard/junit-console-standalone.jar
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
       COPILOTGUARD_API_KEY: ${COPILOTGUARD_API_KEY:-}
+    # The Docker socket gives this container control of the host's Docker, and its owner is root.
+    user: "0"
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        cp /opt/copilotguard/junit-console-standalone.jar /tmp/copilotguard/
+        && exec java -jar /app/app.jar
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/copilotguard:/tmp/copilotguard
+    extra_hosts:
+      - host.docker.internal:host-gateway
     ports:
       - "8080:8080"
     depends_on:

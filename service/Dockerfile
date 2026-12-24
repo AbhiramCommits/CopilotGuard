@@ -6,6 +6,8 @@ COPY src ./src
 RUN mvn -B -q -DskipTests package
 
 FROM eclipse-temurin:21-jre AS runtime
+# Security updates newer than the base image. Pebble is a service manager that this image never runs.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* /usr/bin/pebble
 RUN groupadd --system copilotguard \
     && useradd --system --gid copilotguard --create-home copilotguard
 WORKDIR /app

@@ -12,8 +12,3 @@ CVE-2026-47890 exp:2027-01-31
 # the local Docker daemon socket, not to untrusted HTTP peers.
 CVE-2026-54399 exp:2027-01-31
 CVE-2026-54428 exp:2027-01-31
-
-# Go stdlib in usr/bin/pebble, shipped by the eclipse-temurin:21-jre (Ubuntu)
-# base image; not part of the application and not run by it.
-CVE-2026-78667 exp:2027-01-31
-CVE-2026-97031 exp:2027-01-31

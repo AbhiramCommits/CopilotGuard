@@ -1,4 +1,4 @@
-# ADR 0003: Force structured output with tool use instead of string parsing
+# ADR 0003: Structured output with tool use instead of string parsing
 
 - Status: Accepted
 - Date: 2026-09-16
@@ -16,8 +16,10 @@ the failure modes are unparseable blobs that poison the rest of the pipeline.
 
 ## Decision
 
-We use Anthropic tool use with a JSON input schema per operation and force the call with
-`tool_choice: {type: "tool", name: ...}`:
+We use Anthropic tool use with one strict tool per operation. Until December 2026 the call was
+forced with `tool_choice: {type: "tool", name: ...}`. Current Claude models reject that, so the
+request uses `tool_choice: {type: "auto"}`, the system prompt names the tool, and a response
+without the tool call is an error:
 
 - `submit_tests` with an input schema for `{files: [{path, content}]}`.
 - `submit_review_comments` with an input schema whose `severity` is constrained to

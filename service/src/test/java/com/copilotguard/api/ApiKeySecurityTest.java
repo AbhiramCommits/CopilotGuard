@@ -16,6 +16,7 @@ import com.copilotguard.metrics.MetricsService;
 import com.copilotguard.service.ReviewService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,6 +66,7 @@ class ApiKeySecurityTest {
                                 BigDecimal.ZERO,
                                 List.of(),
                                 List.of(),
+                                List.of(),
                                 List.of()));
 
         String body = "{\"diff\":" + toJson(VALID_DIFF) + "}";
@@ -88,6 +90,18 @@ class ApiKeySecurityTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(body))
                 .andExpect(status().isCreated());
+    }
+
+    @Test
+    void anEncodedPathCannotSkipTheApiKey() throws Exception {
+        String body = "{\"diff\":" + toJson(VALID_DIFF) + "}";
+        for (String path : List.of("/api/v1/%72eviews", "/%61pi/v1/reviews")) {
+            mockMvc.perform(
+                            post(URI.create(path))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(body))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 
     private String toJson(String value) throws Exception {

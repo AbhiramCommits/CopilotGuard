@@ -29,16 +29,23 @@ python3.12 -m venv .venv
 .venv/bin/pytest -q       # scoring tests on recorded responses, no API key needed
 ```
 
-Running the full evaluation against a live service:
+### Measure with a real model
+
+`quixbugs/run.py` sends programs with known bugs to a running service and runs every generated test against the buggy and the fixed
+version. It needs Docker. With an Anthropic key, start the service as usual. To use an open model in vLLM, put the bridge in between:
 
 ```sh
-docker compose up -d postgres mongo
-python3 mock_anthropic.py 8099 &          # deterministic model stub for hermetic runs
-# start the service pointed at the mock, then:
-.venv/bin/python run_eval.py --base-url http://localhost:8080
+vllm serve Qwen/Qwen2.5-Coder-7B-Instruct --port 8000 --max-model-len 16384
+.venv/bin/python anthropic_bridge.py --upstream http://127.0.0.1:8000 --port 8099
+# start the service with ANTHROPIC_BASE_URL=http://127.0.0.1:8099 and RATE_LIMIT_CAPACITY=100000, then:
+.venv/bin/python quixbugs/run.py --setup v2 --split test
+k6 run --vus 5 --duration 180s ../perf/k6-review.js
 ```
 
-Results land in `eval/results/` as JSON, Markdown, and a PNG chart.
+Use `--split dev` while you change prompts, and keep the test split for the final run. `--fail-rate 0.2` makes the bridge refuse a fifth of the calls.
+
+`mock_anthropic.py` is a stub for checking the plumbing without a model (`python3 mock_anthropic.py 8099`, then `run_eval.py`). Its answers are
+written by hand, so its scores say nothing about a model.
 
 ## Pull request checklist
 

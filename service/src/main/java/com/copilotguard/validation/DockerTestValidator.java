@@ -5,17 +5,22 @@ import com.copilotguard.domain.ValidationStatus;
 import com.copilotguard.llm.GeneratedTestFile;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -30,6 +35,8 @@ import org.w3c.dom.NodeList;
 
 @Component
 public class DockerTestValidator implements TestValidator {
+
+    private static final Pattern INITIALIZED = Pattern.compile("Initializing '([^']+)'");
 
     private final CopilotGuardProperties properties;
     private final ScheduledExecutorService scheduler =
@@ -88,7 +95,13 @@ public class DockerTestValidator implements TestValidator {
             for (int i = 0; i < request.tests().size(); i++) {
                 GeneratedTestFile test = request.tests().get(i);
                 results.add(
-                        validateFile(container, test, containerTestPaths.get(i), reportsDir, i));
+                        validateFile(
+                                container,
+                                test,
+                                containerTestPaths.get(i),
+                                reportsDir,
+                                i,
+                                request.changedClasses()));
             }
             return results;
         } finally {
@@ -101,9 +114,13 @@ public class DockerTestValidator implements TestValidator {
             GeneratedTestFile test,
             Path containerTestPath,
             Path reportsRoot,
-            int index) {
+            int index,
+            Set<String> changedClasses) {
         CopilotGuardProperties.Validation config = properties.validation();
-        String className = simpleClassName(test.path());
+        String packageName = SourceFiles.packageOf(test.content());
+        String className =
+                (packageName.isEmpty() ? "" : packageName + ".") + simpleClassName(test.path());
+        String classesDir = "/tmp/out-" + index;
         String containerPath = "/workspace/" + containerTestPath.toString().replace('\\', '/');
 
         ExecResult compile =
@@ -112,79 +129,125 @@ public class DockerTestValidator implements TestValidator {
                         config.compileTimeout(),
                         "sh",
                         "-c",
-                        "find /workspace -name '*.java' -not -path '/workspace/.copilotguard-tests/*' -print > /tmp/sources.txt"
+                        "mkdir -p "
+                                + classesDir
+                                + " && find /workspace -name '*.java' -not -path '/workspace/.copilotguard-tests/*' -print > /tmp/sources.txt"
                                 + " && echo '"
                                 + containerPath
                                 + "' >> /tmp/sources.txt"
-                                + " && javac -d /tmp/out -cp /tmp/junit-console-standalone.jar @/tmp/sources.txt");
+                                + " && timeout -k 5 "
+                                + config.compileTimeout().toSeconds()
+                                + " javac -nowarn -d "
+                                + classesDir
+                                + " -cp /tmp/junit-console-standalone.jar @/tmp/sources.txt");
         if (compile.getExitCode() != 0) {
             return new TestValidationResult(
                     test,
                     ValidationStatus.COMPILE_FAIL,
-                    "javac failed: " + tail(compile.getStderr(), 500));
+                    "javac failed: " + head(compile.getStderr(), 500));
         }
 
-        boolean run1 =
-                runTests(
-                        container,
-                        className,
-                        reportsRoot.resolve("run-" + index + "-1"),
-                        config.runTimeout());
-        boolean run2 =
-                runTests(
-                        container,
-                        className,
-                        reportsRoot.resolve("run-" + index + "-2"),
-                        config.runTimeout());
-        if (run1 && run2) {
-            return new TestValidationResult(
-                    test, ValidationStatus.PASSING, "tests passed in both runs");
-        }
-        if (!run1 && !run2) {
+        TestRun run1 = runTests(container, className, classesDir, reportsRoot, index + "-1");
+        TestRun run2 = runTests(container, className, classesDir, reportsRoot, index + "-2");
+        if (run1.passed() != run2.passed()) {
             return new TestValidationResult(
                     test,
-                    ValidationStatus.TEST_FAIL,
-                    "tests failed in both runs (see surefire report)");
+                    ValidationStatus.FLAKY,
+                    "non-deterministic result: run 1 "
+                            + (run1.passed() ? "passed" : "failed")
+                            + ", run 2 "
+                            + (run2.passed() ? "passed" : "failed"));
+        }
+        if (!run1.passed()) {
+            return new TestValidationResult(
+                    test, ValidationStatus.TEST_FAIL, "failed in both runs: " + run1.detail());
+        }
+        if (!TestAssertions.hasAssertion(test.content())) {
+            return new TestValidationResult(
+                    test, ValidationStatus.VACUOUS, "passes, but asserts nothing");
+        }
+        if (!changedClasses.isEmpty()
+                && changedClasses.stream().noneMatch(run1.initializedClasses()::contains)) {
+            return new TestValidationResult(
+                    test,
+                    ValidationStatus.VACUOUS,
+                    "passes, but never runs the changed code: "
+                            + String.join(", ", changedClasses));
         }
         return new TestValidationResult(
-                test,
-                ValidationStatus.FLAKY,
-                "non-deterministic result: run 1 "
-                        + (run1 ? "passed" : "failed")
-                        + ", run 2 "
-                        + (run2 ? "passed" : "failed"));
+                test, ValidationStatus.PASSING, "tests passed in both runs");
     }
 
-    private boolean runTests(
+    private TestRun runTests(
             GenericContainer<?> container,
             String className,
-            Path hostReportsDir,
-            Duration timeout) {
-        String containerReportsDir = "/tmp/reports/" + hostReportsDir.getFileName();
-        execWithTimeout(
-                container,
-                timeout,
-                "sh",
-                "-c",
-                "mkdir -p "
-                        + containerReportsDir
-                        + " && java -jar /tmp/junit-console-standalone.jar execute"
-                        + " --scan-class-path"
-                        + " --class-path /tmp/out"
-                        + " --include-classname '.*"
-                        + className
-                        + "'"
-                        + " --reports-dir "
-                        + containerReportsDir
-                        + " --disable-ansi-colors");
-        ReportSummary summary = parseReports(hostReportsDir);
-        return summary.tests() > 0 && summary.failures() == 0 && summary.errors() == 0;
+            String classesDir,
+            Path reportsRoot,
+            String runName) {
+        Duration limit = properties.validation().runTimeout();
+        Path hostDir = reportsRoot.resolve("run-" + runName);
+        String containerDir = "/tmp/reports/run-" + runName;
+        // The JVM logs each class that it initializes: that shows whether the changed code ran.
+        ExecResult result =
+                execWithTimeout(
+                        container,
+                        limit,
+                        "sh",
+                        "-c",
+                        "mkdir -p "
+                                + containerDir
+                                + " && timeout -k 5 "
+                                + limit.toSeconds()
+                                + " java -Xlog:class+init=info:file="
+                                + containerDir
+                                + "/classes.log:none:filecount=0"
+                                + " -jar /tmp/junit-console-standalone.jar execute"
+                                + " --class-path "
+                                + classesDir
+                                + " --select-class '"
+                                + className
+                                + "' --reports-dir "
+                                + containerDir
+                                + " --disable-ansi-colors");
+        if (result.getExitCode() == 124 || result.getExitCode() == 137) {
+            return new TestRun(false, "stopped after " + limit.toSeconds() + " s", Set.of());
+        }
+        ReportSummary summary = parseReports(hostDir);
+        boolean passed =
+                result.getExitCode() == 0
+                        && summary.tests() > 0
+                        && summary.failures() == 0
+                        && summary.errors() == 0;
+        String detail =
+                summary.tests() == 0
+                        ? "no test was found or run"
+                        : head(summary.firstFailure(), 500);
+        return new TestRun(passed, detail, initializedClasses(hostDir.resolve("classes.log")));
+    }
+
+    private static Set<String> initializedClasses(Path log) {
+        Set<String> names = new HashSet<>();
+        if (!Files.isRegularFile(log)) {
+            return names;
+        }
+        try {
+            Matcher matcher =
+                    INITIALIZED.matcher(Files.readString(log, StandardCharsets.ISO_8859_1));
+            while (matcher.find()) {
+                // Outer$Inner counts as Outer.
+                names.add(matcher.group(1).replace('/', '.').replaceFirst("\\$.*", ""));
+            }
+        } catch (IOException ex) {
+            throw new ValidationException("failed to read the class log", ex);
+        }
+        return names;
     }
 
     private ReportSummary parseReports(Path reportsDir) {
         int tests = 0;
         int failures = 0;
         int errors = 0;
+        String firstFailure = "";
         try (Stream<Path> files = Files.list(reportsDir)) {
             for (Path xml : files.filter(path -> path.toString().endsWith(".xml")).toList()) {
                 Document document = parseXml(xml);
@@ -195,11 +258,23 @@ public class DockerTestValidator implements TestValidator {
                     failures += intAttribute(suite, "failures");
                     errors += intAttribute(suite, "errors");
                 }
+                for (String tag : List.of("failure", "error")) {
+                    NodeList failed = document.getElementsByTagName(tag);
+                    if (firstFailure.isEmpty() && failed.getLength() > 0) {
+                        Element element = (Element) failed.item(0);
+                        firstFailure =
+                                ((Element) element.getParentNode()).getAttribute("name")
+                                        + ": "
+                                        + element.getAttribute("type")
+                                        + " "
+                                        + element.getAttribute("message");
+                    }
+                }
             }
         } catch (IOException ex) {
-            return new ReportSummary(0, 0, 0);
+            return new ReportSummary(0, 0, 0, "");
         }
-        return new ReportSummary(tests, failures, errors);
+        return new ReportSummary(tests, failures, errors, firstFailure);
     }
 
     private static Document parseXml(Path xml) {
@@ -237,7 +312,8 @@ public class DockerTestValidator implements TestValidator {
                                 // container already gone
                             }
                         },
-                        timeout.toMillis(),
+                        // Backstop: the command inside has its own, shorter limit.
+                        timeout.plusSeconds(30).toMillis(),
                         TimeUnit.MILLISECONDS);
         try {
             return container.execInContainer(command);
@@ -278,12 +354,9 @@ public class DockerTestValidator implements TestValidator {
         return name.matches("[A-Za-z_$][A-Za-z0-9_$]*") ? name : "GeneratedTest";
     }
 
-    private static String tail(String text, int maxLength) {
+    private static String head(String text, int maxLength) {
         String trimmed = text == null ? "" : text.strip();
-        if (trimmed.length() <= maxLength) {
-            return trimmed;
-        }
-        return "..." + trimmed.substring(trimmed.length() - maxLength);
+        return trimmed.length() <= maxLength ? trimmed : trimmed.substring(0, maxLength) + "...";
     }
 
     private static Path createTempDir(String prefix) {
@@ -310,5 +383,7 @@ public class DockerTestValidator implements TestValidator {
         }
     }
 
-    private record ReportSummary(int tests, int failures, int errors) {}
+    private record ReportSummary(int tests, int failures, int errors, String firstFailure) {}
+
+    private record TestRun(boolean passed, String detail, Set<String> initializedClasses) {}
 }

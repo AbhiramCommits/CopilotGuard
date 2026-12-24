@@ -65,6 +65,11 @@ def main():
         if comment.get("line") is not None:
             body += f" (line {comment.get('line')})"
         body += f"\n\n{comment.get('body', '')}"
+        body += (
+            "\n\n_A generated test for this change fails, see below. That does not prove this comment right._"
+            if comment.get("changeHasFailingTest")
+            else "\n\n_Not confirmed by a test: check it before acting on it._"
+        )
         github_api(f"issues/{pr_number}/comments", {"body": body})
         posted_comments += 1
 

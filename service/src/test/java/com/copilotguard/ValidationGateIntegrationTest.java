@@ -142,6 +142,59 @@ class ValidationGateIntegrationTest {
                     "}",
                     "");
 
+    private static final String EMPTY_TEST =
+            String.join(
+                    "\n",
+                    "package com.example;",
+                    "",
+                    "import org.junit.jupiter.api.Test;",
+                    "",
+                    "public class EmptyTest {",
+                    "",
+                    "    @Test",
+                    "    void onlyCalls() {",
+                    "        // assertEquals(4, 4);",
+                    "        new Calculator().add(2, 2);",
+                    "    }",
+                    "}",
+                    "");
+
+    private static final String UNRELATED_TEST =
+            String.join(
+                    "\n",
+                    "package com.example;",
+                    "",
+                    "import org.junit.jupiter.api.Test;",
+                    "",
+                    "import static org.junit.jupiter.api.Assertions.assertEquals;",
+                    "",
+                    "public class UnrelatedTest {",
+                    "",
+                    "    private Calculator calculator;",
+                    "",
+                    "    @Test",
+                    "    void neverUsesTheCalculator() {",
+                    "        assertEquals(4, 2 + 2);",
+                    "    }",
+                    "}",
+                    "");
+
+    private static final String ENDLESS_TEST =
+            String.join(
+                    "\n",
+                    "package com.example;",
+                    "",
+                    "import org.junit.jupiter.api.Test;",
+                    "",
+                    "public class EndlessTest {",
+                    "",
+                    "    @Test",
+                    "    void neverEnds() {",
+                    "        while (true) {}",
+                    "    }",
+                    "}",
+                    "");
+
     @Container @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
@@ -165,9 +218,11 @@ class ValidationGateIntegrationTest {
         registry.add("copilotguard.github.base-url", WM::baseUrl);
         registry.add("copilotguard.github.raw-base-url", WM::baseUrl);
         registry.add("copilotguard.github.token", () -> "");
+        registry.add("copilotguard.validation.repair-attempts", () -> "0");
         registry.add(
                 "copilotguard.validation.junit-console-jar",
                 ValidationGateIntegrationTest::junitConsoleJar);
+        registry.add("copilotguard.validation.run-timeout", () -> "15s");
     }
 
     /** The junit-platform-console-standalone jar on the test classpath, whatever its version. */
@@ -222,7 +277,7 @@ class ValidationGateIntegrationTest {
         ReviewResponse body = response.getBody();
         assertThat(body).isNotNull();
         assertThat(body.status()).isEqualTo("SUCCEEDED");
-        assertThat(body.generatedTests()).hasSize(4);
+        assertThat(body.generatedTests()).hasSize(7);
 
         assertThat(body.generatedTests())
                 .anySatisfy(
@@ -249,6 +304,10 @@ class ValidationGateIntegrationTest {
                             assertThat(test.filePath()).contains("FailingTest");
                             assertThat(test.validationStatus()).isEqualTo("TEST_FAIL");
                             assertThat(test.accepted()).isFalse();
+                            // Returned for a person to read: it may have found a bug.
+                            assertThat(test.content()).contains("class FailingTest");
+                            assertThat(test.validationDetail())
+                                    .contains("fails()", "expected: <5> but was: <4>");
                         });
         assertThat(body.generatedTests())
                 .anySatisfy(
@@ -259,6 +318,10 @@ class ValidationGateIntegrationTest {
                             assertThat(test.validationDetail()).contains("non-deterministic");
                         });
 
+        assertRejected(body, "EmptyTest", "VACUOUS", "asserts nothing");
+        assertRejected(body, "UnrelatedTest", "VACUOUS", "never runs the changed code");
+        assertRejected(body, "EndlessTest", "TEST_FAIL", "stopped after 15 s");
+
         assertThat(body.generatedTests())
                 .filteredOn(test -> test.filePath().contains("BadCompileTest"))
                 .allSatisfy(test -> assertThat(test.accepted()).isFalse());
@@ -268,7 +331,7 @@ class ValidationGateIntegrationTest {
                 .noneMatch(path -> path.contains("BadCompileTest"));
 
         List<GeneratedTest> persisted = generatedTestRepository.findAll();
-        assertThat(persisted).hasSize(4);
+        assertThat(persisted).hasSize(7);
         assertThat(persisted)
                 .filteredOn(test -> test.getFilePath().contains("GoodTest"))
                 .allSatisfy(
@@ -302,14 +365,34 @@ class ValidationGateIntegrationTest {
         assertThat(auditResponse.getBody()).isNotNull();
         assertThat(auditResponse.getBody().verdicts())
                 .extracting(AuditTrailResponse.VerdictEntry::validationStatus)
-                .containsExactlyInAnyOrder("PASSING", "COMPILE_FAIL", "TEST_FAIL", "FLAKY");
+                .containsExactlyInAnyOrder(
+                        "PASSING",
+                        "COMPILE_FAIL",
+                        "TEST_FAIL",
+                        "TEST_FAIL",
+                        "FLAKY",
+                        "VACUOUS",
+                        "VACUOUS");
+    }
+
+    private static void assertRejected(
+            ReviewResponse body, String name, String status, String detail) {
+        assertThat(body.generatedTests())
+                .filteredOn(test -> test.filePath().contains(name))
+                .singleElement()
+                .satisfies(
+                        test -> {
+                            assertThat(test.validationStatus()).isEqualTo(status);
+                            assertThat(test.accepted()).isFalse();
+                            assertThat(test.validationDetail()).contains(detail);
+                        });
     }
 
     private void stubAnthropic() throws JsonProcessingException {
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
-                                matchingJsonPath("$.tool_choice.name", equalTo("submit_tests")))
+                                matchingJsonPath("$.tools[0].name", equalTo("submit_tests")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -318,7 +401,7 @@ class ValidationGateIntegrationTest {
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
                                 matchingJsonPath(
-                                        "$.tool_choice.name", equalTo("submit_review_comments")))
+                                        "$.tools[0].name", equalTo("submit_review_comments")))
                         .willReturn(
                                 aResponse()
                                         .withHeader("Content-Type", "application/json")
@@ -363,6 +446,16 @@ class ValidationGateIntegrationTest {
         toolUse.put("name", "submit_tests");
         ObjectNode input = toolUse.putObject("input");
         ArrayNode files = input.putArray("files");
+        // First, so that the tests after it show that a stuck test does not take them down.
+        files.addObject()
+                .put("path", "src/test/java/com/example/EndlessTest.java")
+                .put("content", ENDLESS_TEST);
+        files.addObject()
+                .put("path", "src/test/java/com/example/EmptyTest.java")
+                .put("content", EMPTY_TEST);
+        files.addObject()
+                .put("path", "src/test/java/com/example/UnrelatedTest.java")
+                .put("content", UNRELATED_TEST);
         files.addObject()
                 .put("path", "src/test/java/com/example/GoodTest.java")
                 .put("content", GOOD_TEST);

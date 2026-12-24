@@ -3,12 +3,17 @@
 
 Scoring per fixture: generated-test compile rate, pass rate, defect-detection recall,
 false-positive rate on clean diffs, coverage of expected methods, tokens, cost, latency.
-Results are written to eval/results/<timestamp>.json plus a Markdown table and a
-matplotlib bar chart (pass rate and detection rate per variant).
+Results are written to eval/results/<timestamp>.json plus a Markdown table and a bar chart.
+
+With the stub (`mock_anthropic.py`) this only checks that the pipeline works: the stub's answers are
+written by hand. Name the model with --model when a real one is behind the service. The fixture
+names in the diffs, which give the defect away, are then removed.
 """
 import argparse
 import datetime
 import json
+import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import matplotlib
@@ -23,8 +28,8 @@ from harness.service_client import ServiceClient
 VARIANTS = [
     {
         "name": "baseline",
-        "test_template": "generate_tests",
-        "review_template": "review_diff",
+        "test_template": "generate_tests:v1",
+        "review_template": "review_diff:v1",
     },
     {
         "name": "few_shot",
@@ -36,7 +41,14 @@ VARIANTS = [
         "test_template": "generate_tests_cot",
         "review_template": "review_diff_cot",
     },
+    {
+        "name": "v2",
+        "test_template": "generate_tests:v2",
+        "review_template": "review_diff:v2",
+    },
 ]
+
+STUB = "stub"
 
 CONVENTIONS_YAML = """naming:
   testClassNamePattern: ".*(Test|IT|ITs|Tests)$"
@@ -66,8 +78,7 @@ def render_markdown(result):
         "",
         f"- generated at: {result['generated_at']}",
         f"- service: {result['base_url']}",
-        "- model: deterministic local stub (eval/mock_anthropic.py); rerun with a real "
-        "ANTHROPIC_API_KEY for production numbers",
+        f"- model: {result['model']}",
         "",
         "## Summary per variant",
         "",
@@ -132,29 +143,41 @@ def main():
     parser.add_argument("--base-url", default="http://localhost:8080")
     parser.add_argument("--fixtures-dir", default="fixtures")
     parser.add_argument("--results-dir", default="results")
+    parser.add_argument("--model", default=STUB, help="name of the model behind the service")
+    parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
 
     fixtures = load_fixtures(args.fixtures_dir)
     client = ServiceClient(args.base_url)
-    rows = []
-    for variant in VARIANTS:
-        for fixture_id, diff, manifest in fixtures:
-            response, latency_ms = client.create_review(
-                diff, CONVENTIONS_YAML, variant["test_template"], variant["review_template"]
-            )
-            score = score_response(response, manifest, latency_ms)
-            score["variant"] = variant["name"]
-            rows.append(score)
-            print(
-                f"{variant['name']} {fixture_id}: pass_rate={score['pass_rate']} "
-                f"recall={score['recall']} fp={score['fp_comments']} error={score['error']}",
-                flush=True,
-            )
+
+    def review(job):
+        variant, (fixture_id, diff, manifest) = job
+        if args.model != STUB:
+            diff = re.sub(r"// eval-fixture: \w+", "// updated", diff)
+        response, latency_ms = client.create_review(
+            diff, CONVENTIONS_YAML, variant["test_template"], variant["review_template"]
+        )
+        score = score_response(response, manifest, latency_ms)
+        score["variant"] = variant["name"]
+        score["comments"] = [
+            {key: comment.get(key) for key in ("line", "severity", "category", "body")}
+            for comment in response.get("comments") or []
+            if comment.get("category") != "CONVENTIONS"
+        ]
+        print(
+            f"{variant['name']} {fixture_id}: pass_rate={score['pass_rate']} "
+            f"recall={score['recall']} fp={score['fp_comments']} error={score['error']}",
+            flush=True,
+        )
+        return score
+
+    with ThreadPoolExecutor(args.workers) as pool:
+        rows = list(pool.map(review, [(v, f) for v in VARIANTS for f in fixtures]))
 
     result = {
         "generated_at": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "base_url": args.base_url,
-        "model": "mock-claude (eval/mock_anthropic.py)",
+        "model": args.model,
         "variants": VARIANTS,
         "rows": rows,
         "aggregates": {variant["name"]: aggregate(

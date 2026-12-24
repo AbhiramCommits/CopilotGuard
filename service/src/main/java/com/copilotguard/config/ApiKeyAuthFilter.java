@@ -8,8 +8,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -19,6 +19,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     public static final String API_KEY_HEADER = "X-API-Key";
 
+    private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+
     private final byte[] expectedKey;
 
     public ApiKeyAuthFilter(@Value("${copilotguard.api-key:}") String apiKey) {
@@ -27,12 +29,15 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return expectedKey.length == 0 || !isWriteEndpoint(request);
+        return expectedKey.length == 0 || !isWrite(request);
     }
 
-    private static boolean isWriteEndpoint(HttpServletRequest request) {
-        return HttpMethod.POST.matches(request.getMethod())
-                && request.getRequestURI().startsWith("/api/v1/reviews");
+    /**
+     * Decides by method only. The raw request path can be percent-encoded, so comparing it with a
+     * prefix would let {@code /api/v1/%72eviews} through.
+     */
+    static boolean isWrite(HttpServletRequest request) {
+        return !SAFE_METHODS.contains(request.getMethod());
     }
 
     @Override

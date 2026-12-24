@@ -183,6 +183,7 @@ public class ReviewController {
                         saved.getLine(),
                         saved.getSeverity().name(),
                         saved.getCategory().name(),
-                        saved.getBody()));
+                        saved.getBody(),
+                        saved.isChangeHasFailingTest()));
     }
 }

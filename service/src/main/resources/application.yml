@@ -33,15 +33,15 @@ copilotguard:
   api-key: ${COPILOTGUARD_API_KEY:}
   anthropic:
     base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com}
-    model: ${ANTHROPIC_MODEL:claude-sonnet-4-20250514}
+    model: ${ANTHROPIC_MODEL:claude-sonnet-5-6}
     version: ${ANTHROPIC_VERSION:2023-06-01}
-    max-tokens: 8192
+    max-tokens: 16000
     max-attempts: 4
-    timeout: 60s
+    timeout: ${ANTHROPIC_TIMEOUT:180s}
     prices:
       default:
-        input-per-mtok: 3.0
-        output-per-mtok: 15.0
+        input-per-mtok: 2.0
+        output-per-mtok: 10.0
   github:
     base-url: ${GITHUB_API_URL:https://api.github.com}
     raw-base-url: ${GITHUB_RAW_URL:https://raw.githubusercontent.com}
@@ -49,12 +49,13 @@ copilotguard:
   validation:
     image: ${VALIDATION_IMAGE:eclipse-temurin:21-jdk}
     compile-timeout: 120s
-    run-timeout: 120s
+    run-timeout: 30s
     memory-mb: 512
     cpus: 1.0
-    junit-console-jar: /opt/copilotguard/junit-console-standalone.jar
+    junit-console-jar: ${JUNIT_CONSOLE_JAR:/opt/copilotguard/junit-console-standalone.jar}
+    repair-attempts: ${VALIDATION_REPAIR_ATTEMPTS:1}
   rate-limit:
-    capacity: 120
+    capacity: ${RATE_LIMIT_CAPACITY:120}
     refill-tokens: 60
     refill-period: 60s
   cost:

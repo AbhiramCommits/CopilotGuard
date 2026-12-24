@@ -15,6 +15,7 @@ public record ReviewResponse(
         BigDecimal costUsd,
         List<TestSummary> generatedTests,
         List<CommentSummary> comments,
+        List<String> discardedComments,
         List<String> degradations) {
 
     public record TestSummary(
@@ -32,5 +33,6 @@ public record ReviewResponse(
             Integer line,
             String severity,
             String category,
-            String body) {}
+            String body,
+            boolean changeHasFailingTest) {}
 }

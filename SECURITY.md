@@ -15,8 +15,8 @@ threat model and the controls that address it.
 | Threat | Impact | Mitigation |
 | --- | --- | --- |
 | Secrets in the diff leak to the model provider | Credential exfiltration | Redaction chain runs before anything leaves: AWS keys, PEM private keys, JWTs, bearer tokens, credential connection strings, GitHub/Anthropic tokens, emails, SSN-shaped numbers, Luhn-checked card numbers. Blocker-class secrets **abort the run** unless the caller explicitly sets `allowRedactedSend=true`. |
-| Provider (or a compromised provider) retains or misuses prompts | Confidentiality of proprietary code | Only the diff is sent, never the full repository; secrets are redacted to stable placeholders; the README documents exactly what is transmitted. |
-| Model output poisons the repository | Supply-chain style injection of bad tests/comments | Hard validation gate: generated tests are compiled and executed twice in a network-less, read-only-rootfs Docker container; only PASSING tests are returned. There is **no code path that merges or commits AI output**. |
+| Provider (or a compromised provider) retains or misuses prompts | Confidentiality of proprietary code | Only the diff and the files the caller lists in `sourceFiles` are sent, never the full repository; secrets are redacted to stable placeholders; the README documents exactly what is transmitted. |
+| Model output poisons the repository | Supply-chain style injection of bad tests/comments | Hard validation gate: generated tests are compiled and executed twice in a network-less, read-only-rootfs Docker container; only PASSING tests are accepted. A test that fails is returned too, marked as not accepted, because it may show a bug. A passing test can still expect the wrong value, so a person has to read it. There is **no code path that merges or commits AI output**. |
 | Prompt injection inside the diff manipulates the model | Wrong review output | Deterministic convention checks are enforced in code after generation - the LLM suggestion is never the only check. |
 | Unauthorized callers trigger expensive runs | Cost abuse | API-key authentication on write endpoints (`X-API-Key`, enabled when `COPILOTGUARD_API_KEY` is set), per-key Bucket4j rate limiting, and a per-run USD cost ceiling. |
 | Audit trail tampering | Loss of accountability | Audit documents are write-once in MongoDB; no update path exists. Unredacted source is never persisted. |
@@ -29,6 +29,8 @@ threat model and the controls that address it.
 - Review the `prompt_audit` collection access controls; it contains code-derived content.
 - Keep `copilotguard.cost.max-usd-per-run` and `copilotguard.rate-limit.*` tuned to your
   budget; they are the blast-radius limiters for runaway usage.
+- The service needs the Docker socket, which gives it control of the Docker host. Run it on a
+  machine that does nothing else.
 - The validation sandbox runs untrusted generated code: it is network-disabled and
   resource-limited by design; do not weaken those limits.
 

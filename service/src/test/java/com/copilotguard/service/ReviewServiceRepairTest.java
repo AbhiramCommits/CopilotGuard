@@ -183,7 +183,7 @@ class ReviewServiceRepairTest {
                         any());
         // Only the bug comment is something that a failing test can support.
         assertThat(response.comments())
-                .extracting(ReviewResponse.CommentSummary::supportedByFailingTest)
+                .extracting(ReviewResponse.CommentSummary::changeHasFailingTest)
                 .startsWith(true, false);
     }
 
@@ -197,7 +197,7 @@ class ReviewServiceRepairTest {
         assertThat(response.generatedTests().get(0).validationStatus()).isEqualTo("COMPILE_FAIL");
         assertThat(response.status()).isEqualTo("PARTIAL");
         assertThat(response.comments())
-                .noneMatch(ReviewResponse.CommentSummary::supportedByFailingTest);
+                .noneMatch(ReviewResponse.CommentSummary::changeHasFailingTest);
     }
 
     @Test

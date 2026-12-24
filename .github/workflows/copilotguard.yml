@@ -28,14 +28,18 @@ jobs:
           fetch-depth: 0
 
       - name: Compute PR diff
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1
-          git diff "origin/${{ github.event.pull_request.base.ref }}...HEAD" > /tmp/pr.diff
+          git fetch origin "$BASE_REF"
+          git diff "origin/$BASE_REF...HEAD" > /tmp/pr.diff
+          git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- "*.java" > /tmp/pr-java-files
           echo "diff lines: $(wc -l < /tmp/pr.diff)"
 
       - name: Run CopilotGuard review
         env:
           COPILOTGUARD_URL: ${{ secrets.COPILOTGUARD_URL }}
+          COPILOTGUARD_API_KEY: ${{ secrets.COPILOTGUARD_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -57,12 +61,20 @@ jobs:
               "diff": diff,
               "allowRedactedSend": False,
               "testPromptTemplateId": "generate_tests",
-              "reviewPromptTemplateId": "review_diff_cot",
+              "reviewPromptTemplateId": "review_diff",
+              # Without the changed files the generated tests have nothing to compile against.
+              "sourceFiles": {
+                  path: open(path, encoding="utf-8").read()
+                  for path in open("/tmp/pr-java-files").read().splitlines()
+              },
           }
           request = urllib.request.Request(
               f"{base_url}/api/v1/reviews",
               data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
+              headers={
+                  "Content-Type": "application/json",
+                  "X-API-Key": os.environ.get("COPILOTGUARD_API_KEY", ""),
+              },
               method="POST",
           )
           with urllib.request.urlopen(request, timeout=600) as response:

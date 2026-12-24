@@ -1,24 +1,19 @@
 # Resume bullets
 
-Four claims, each backed by committed output in this repository.
+Each claim is backed by a file in this repository. The model was Qwen2.5-Coder 7B, not a Claude model.
 
-1. **Built a governance gate that validates every AI-generated test before it is trusted.**
-   87.5% of generated tests compile and pass in a network-less Docker sandbox, and 100% of
-   compile-failing/flaky tests are rejected - there is no code path that returns
-   unvalidated output (proven by `ValidationGateIntegrationTest` and the committed eval
-   results in `eval/results/20260916T145510Z.json`).
+1. **Built a Java 21 / Spring Boot service that checks AI-generated JUnit tests in a Docker sandbox**, accepting only tests that
+   compile, pass twice, assert something and run the changed code. On 30 held-out bugs from the public QuixBugs set, 60 of 61
+   accepted tests were right (`eval/quixbugs/results/summary.json`).
 
-2. **Cut false positives to zero while lifting defect-detection recall from 50% to 100%**
-   across prompt variants (baseline 0.50 recall / 1.0 FP rate -> few-shot 0.75 recall ->
-   chain-of-thought-with-rubric 1.00 recall, no false positives) on a 16-fixture benchmark
-   with 4 planted security/correctness defects
-   (`eval/results/20260916T145510Z.json`).
+2. **Measured the reviewer against programs with known bugs and fixes**, which showed that sending the changed files with the diff
+   raised accepted tests from 1 to 19 of 60 reviews, and that the model's review comments are unreliable: 4 of 30 described the real bug
+   (`eval/quixbugs/results/`).
 
-3. **92.3% line coverage on the Java service across 89 tests** (unit, MockMvc contract,
-   WireMock, Testcontainers), enforced by a 75% JaCoCo gate in CI
-   (`docs/coverage-report.md`, `.github/workflows/ci.yml`).
+3. **Load-tested the full pipeline with a real model**: p95 26.4 s with 5 users, and no failed reviews when 20% of model calls were
+   refused (`perf/results/`).
 
-4. **Serves the full review pipeline at p95 7.9s / 0.79 rps under load at $0.0228 per
-   review** - redaction -> LLM -> Docker validation -> dual-write persistence, measured
-   with k6 at 5 VUs against the stubbed LLM, 51 requests, 0 failures
-   (`perf/results/20260916T145121Z-summary.json`, cost from the eval results).
+4. **109 Java tests with 93.7% line coverage**, including Testcontainers and WireMock, with a 75% gate in CI
+   (`docs/coverage-report.md`).
+
+Do not use the earlier claim that recall rose from 0.50 to 1.00 across prompts. Those numbers were written by hand in the stub.

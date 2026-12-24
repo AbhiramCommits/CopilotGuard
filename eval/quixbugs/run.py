@@ -10,13 +10,12 @@ runs against the *other* version of the program, in Docker without a network. Th
 import argparse
 import json
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from summarize import summarize
-
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from harness.service_client import ServiceClient  # noqa: E402

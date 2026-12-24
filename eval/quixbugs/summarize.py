@@ -28,8 +28,8 @@ def summarize(rows, cases):
         return any(t["validationStatus"] == "TEST_FAIL" and t.get("other") == "pass"
                    for t in row["tests"])
 
-    def backed(row):
-        return any(comment.get("supportedByFailingTest") for comment in row["comments"])
+    def commented_and_failing(row):
+        return any(comment.get("changeHasFailingTest") for comment in row["comments"])
 
     return {
         "reviews": len(rows),
@@ -50,8 +50,8 @@ def summarize(rows, cases):
             any(points_at_bug(c, cases[row["case"]]) for c in row["comments"]) for row in buggy),
         "fixed_programs": len(fixed),
         "fixed_with_a_comment": sum(bool(row["comments"]) for row in fixed),
-        "buggy_with_a_comment_backed_by_a_test": sum(map(backed, buggy)),
-        "fixed_with_a_comment_backed_by_a_test": sum(map(backed, fixed)),
+        "buggy_with_a_comment_and_a_failing_test": sum(map(commented_and_failing, buggy)),
+        "fixed_with_a_comment_and_a_failing_test": sum(map(commented_and_failing, fixed)),
         "discarded_comments": sum(len(row["discarded"]) for row in done),
         "median_latency_ms": sorted(row["latency_ms"] for row in done)[len(done) // 2]
         if done else None,

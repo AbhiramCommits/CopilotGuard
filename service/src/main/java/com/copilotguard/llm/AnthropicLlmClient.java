@@ -16,8 +16,8 @@ import java.util.Set;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 @Component
@@ -143,7 +143,7 @@ public class AnthropicLlmClient implements LlmClient {
                                 .retrieve()
                                 .body(String.class);
                 return parse(responseBody, toolName, requestBody, elapsedMillis(start));
-            } catch (RestClientResponseException | ResourceAccessException ex) {
+            } catch (RestClientException ex) {
                 if (attempt >= anthropic.maxAttempts() || !isRetryable(ex)) {
                     throw new LlmException(
                             "Anthropic API call failed on attempt "
@@ -164,7 +164,8 @@ public class AnthropicLlmClient implements LlmClient {
             int status = restClientEx.getStatusCode().value();
             return status == 429 || status == 529 || status >= 500;
         }
-        return ex instanceof ResourceAccessException;
+        // No connection, or the answer broke off half way.
+        return true;
     }
 
     private static long backoffMillis(RuntimeException ex, int attempt) {

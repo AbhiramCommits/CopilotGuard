@@ -73,15 +73,13 @@ def _mean(values):
 def aggregate(scores):
     defect_scores = [score for score in scores if score.get("recall") is not None]
     clean_scores = [score for score in scores if score.get("clean")]
-    fp_comments = sum(score["fp_comments"] for score in clean_scores)
-    total_clean_comments = sum(score["total_llm_comments"] for score in clean_scores)
     return {
         "reviews": len(scores),
         "errors": sum(1 for score in scores if score.get("error")),
         "compile_rate": _mean([score["compile_rate"] for score in scores]),
         "pass_rate": _mean([score["pass_rate"] for score in scores]),
         "recall": _mean([score["recall"] for score in defect_scores]),
-        "fp_rate": fp_comments / total_clean_comments if total_clean_comments else None,
+        "fp_rate": _mean([float(score["fp_comments"] > 0) for score in clean_scores]),
         "coverage": _mean(
             [score["coverage"] for score in scores if score.get("coverage") is not None]
         ),

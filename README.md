@@ -1,175 +1,95 @@
 # CopilotGuard
 
-## Problem
+A Java service that reviews a code change with a language model and does not take the model's word for it. Every generated
+test is compiled and run in a locked-down Docker container before it is accepted. Secrets are removed before the code is sent,
+and every prompt and answer is kept for audit.
 
-AI-generated code review and test generation can draft thousands of lines in seconds,
-but model output is probabilistic: suggested tests may not compile, may assert the wrong
-behavior, may be flaky, and review comments may be hallucinated. Teams cannot safely let
-that output into their repositories, and they cannot audit what was sent to the model
-or why. CopilotGuard closes that loop: it reviews diffs and generates tests with an LLM,
-then **proves** the output before it is trusted - every generated test is compiled and
-executed twice in an isolated Docker sandbox, every prompt and response is recorded in an
-immutable audit trail, secrets are redacted before anything leaves for the model, and
-only output that passes the governance layer (plus explicit human verdicts) is ever
-accepted. There is no code path that merges or returns unvalidated AI output.
+**Measured on:** Qwen2.5-Coder 7B in vLLM on an NVIDIA A40; service and Docker on an 8-core MacBook.
 
-## Architecture
+## Results
 
-```mermaid
-flowchart LR
-    DIFF["Git diff / GitHub PR"] --> API
+The test set is [QuixBugs](https://github.com/jkoppel/QuixBugs): small Java programs, each with one real bug and its fix. 10 programs
+were used for development. The other 30 were run once per setup, buggy and fixed. A test is *right* if it passes on the fixed program.
 
-    subgraph SVC["CopilotGuard service"]
-        API["api: REST controllers"]
-        LLM["llm: Anthropic client (tool-call structured output)"]
-        VAL["validation: Docker sandbox (javac + 2x JUnit runs)"]
-        AUD["audit: redaction chain + Mongo trail"]
-        MET["metrics: summary + Prometheus"]
-        CFG["config"]
-    end
+| Setup | Tests | Did not compile | Accepted | Accepted and right | Bugs shown by a failing test | False alarms on fixed programs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Diff only, old prompt | 78 | 72 | 1 | 1 | 0 of 29 | 1 of 29 |
+| Changed files, old prompt | 83 | 44 | 16 | 16 | 7 of 30 | 8 of 30 |
+| Changed files, few-shot prompt | 70 | 38 | 12 | 12 | 7 of 30 | 6 of 30 |
+| Changed files, rubric prompt | 72 | 46 | 13 | 12 | 10 of 30 | 3 of 30 |
+| Changed files, new prompt (default) | 61 | 21 | 19 | 19 | 8 of 30 | 6 of 30 |
 
-    SVC --> PG[("PostgreSQL 16")]
-    SVC --> MG[("MongoDB 7")]
-    LLM --> ANTH["Anthropic API"]
-    VAL --> DKR["Docker daemon"]
-    EVAL["eval: fixtures + variants + scoring"] --> API
-```
+- **The gate works.** It accepted 61 of 364 tests, and 60 of those were right. The wrong one expects the next palindrome
+  after 999 to be 10001, as the buggy program does. The answer is 1001.
+- **The model needs the changed files, not only the diff.** Without them there is nothing to compile against. The old gate would
+  also have accepted 4 tests that never check the changed code.
+- **Failing tests are returned, but never accepted,** because some of them show a bug. The prompts are too close to rank on 30 programs.
+- **Review comments are not reliable with this model.** It commented on 30 of 30 buggy programs and on 30 of 30 correct ones.
+  Only 4 buggy programs got a comment that describes the real bug ([verdicts](eval/quixbugs/results/v2-test-comment-review.json)).
+  The service cannot check a comment, so each one waits for a person.
 
-## Quickstart
+### Under load
+
+Five users at once for 3 minutes, all sending the same change:
+
+| Model API | Reviews | Failed | Median | p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Healthy | 40 | 0 | 25.4 s | 26.4 s |
+| Refuses 20% of calls (429) | 40 | 0 | 25.1 s | 26.6 s |
+
+The model takes about 20 of the 25 seconds. Retries hid the refused calls. With the rate limit set to 10, a burst of 30 requests let 10 through.
+
+## What was checked and what was not
+
+| Checked | Not checked |
+| --- | --- |
+| The full service with a real open model | The real Anthropic API: I had no key. A bridge translates its format for vLLM and refuses what the API documentation says is refused |
+| Generated tests against known bugs | Large changes, and code that needs libraries: the container has only the JDK and JUnit |
+| 109 Java tests, 93.7% line coverage | The Azure and OpenShift deployments, and the self-review workflow |
+
+## Run it
+
+You need Docker and an Anthropic API key. The service container gets the Docker socket, so read [SECURITY.md](SECURITY.md) first.
 
 ```sh
 cp .env.example .env            # set ANTHROPIC_API_KEY
-docker compose up --build       # postgres:16, mongo:7, service
+docker compose up --build
 ```
 
-Review a sample diff:
+Send a diff together with the changed files:
 
 ```sh
-curl -sS -X POST http://localhost:8080/api/v1/reviews \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "diff": "diff --git a/src/main/java/com/example/Report.java b/src/main/java/com/example/Report.java\n--- a/src/main/java/com/example/Report.java\n+++ b/src/main/java/com/example/Report.java\n@@ -8,6 +8,9 @@ public class Report {\n     public String summarize(List<String> items) {\n         StringBuilder out = new StringBuilder();\n+        for (int i = 0; i <= items.size(); i++) {\n+            out.append(items.get(i)).append('\\''\\n'\\'');\n+        }\n         return out.toString();\n     }",
-    "allowRedactedSend": false
-  }' | jq
+F=src/main/java/com/example/Report.java
+jq -n --arg diff "$(git diff HEAD~1 -- $F)" --arg path $F --rawfile text $F \
+  '{diff: $diff, sourceFiles: {($path): $text}}' |
+  curl -sS localhost:8080/api/v1/reviews -H 'Content-Type: application/json' -d @- | jq
 ```
 
-Sample response (abridged):
+Or send `{"owner": ..., "repo": ..., "prNumber": ...}` for a GitHub pull request. The API is described at `/swagger-ui`, and
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the tests and how to repeat the measurements.
 
-```json
-{
-  "runId": 7,
-  "status": "SUCCEEDED",
-  "promptTemplateId": "generate_tests:v1",
-  "tokenInput": 2100,
-  "tokenOutput": 1100,
-  "costUsd": 0.0228,
-  "generatedTests": [
-    {
-      "filePath": "src/test/java/com/example/ReportCoverageTest.java",
-      "compileStatus": "SUCCESS",
-      "passStatus": "PASSED",
-      "validationStatus": "PASSING",
-      "accepted": true,
-      "content": "package com.example; ..."
-    }
-  ],
-  "comments": [
-    {
-      "id": 21,
-      "filePath": "src/main/java/com/example/Report.java",
-      "line": 11,
-      "severity": "BLOCKER",
-      "category": "BUG",
-      "body": "Off-by-one: loop bound exceeds collection size\n\nSuggested fix: Use < instead of <="
-    }
-  ]
-}
-```
+## How it works
 
-## API
+1. **Redact.** Keys, tokens, card numbers and similar text are replaced. A serious secret stops the review.
+2. **Ask.** The model gets the change and the changed files, and answers through a tool call with a fixed schema.
+3. **Test.** Each test is compiled and run twice without network. To be accepted it must pass both times, assert something and
+   run a changed class. A test that does not compile goes back to the model once.
+4. **Check comments.** Comments on files outside the change are dropped.
+5. **Record.** Verdicts go to PostgreSQL, redacted prompts and answers to MongoDB. Nothing is ever merged.
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /api/v1/reviews` | Run a review: `{diff}` or `{owner, repo, prNumber}`; optional `conventions`, `allowRedactedSend`, `testPromptTemplateId`, `reviewPromptTemplateId` |
-| `GET /api/v1/reviews/{id}/audit` | Immutable audit trail (redacted prompts, raw responses, validation verdicts) |
-| `POST /api/v1/reviews/{id}/comments/{commentId}/verdict` | Record the human `ACCEPT`/`REJECT` on a comment |
-| `GET /api/v1/metrics/summary` | Test pass rate, mean token cost, human-override rate, rejection reasons histogram |
-| `GET /api/v1/health` | Health (Actuator-backed) |
-| `GET /actuator/prometheus` | Prometheus metrics |
+Design decisions are in [`docs/adr/`](docs/adr/).
 
-## Responsible-AI governance
+## Limitations
 
-- **Redaction chain.** Before any content leaves for the model, the diff runs through
-  regex detectors (AWS keys, PEM private-key blocks, JWTs, bearer tokens, credential
-  connection strings, emails, SSN-shaped numbers, Luhn-checked card numbers) that replace
-  matches with stable placeholders (`[REDACTED:AWS_KEY:1]`). Blocker-class secrets abort
-  the run with HTTP 422 unless the caller sets `allowRedactedSend=true`; every hit is
-  recorded in the audit document.
-- **Audit trail.** Every run writes immutable MongoDB `prompt_audit` documents containing
-  the redacted prompt, the raw response, template id/version, model id, token usage, and
-  redaction hits. Unredacted source is never persisted - tests assert this.
-- **No-auto-merge rule.** There is no code path that merges, commits, or returns
-  unvalidated AI output. Tests are classified in Docker (`COMPILE_FAIL` / `TEST_FAIL` /
-  `FLAKY` / `PASSING`); only `PASSING` tests are returned as accepted output, everything
-  else is stored with its failure reason.
-- **Human override loop.** Review comments carry a `human_verdict` (PENDING/ACCEPTED/
-  REJECTED). Humans record verdicts through the verdict endpoint; the override rate and
-  rejection reasons feed the metrics summary and Prometheus gauges, closing the
-  measurement loop on model quality.
+- 30 short, single-file programs is a small and easy test. The model may also have seen these public bugs in training.
+- An accepted test can still expect the wrong value, so a person has to read it.
 
-## Evaluation
+## What I learned
 
-The harness in `eval/` scores three prompt variants per task (baseline, few-shot,
-chain-of-thought-with-rubric) across 16 fixture diffs (4 planted defects: off-by-one,
-null dereference, missing auth, SQL injection; 4 clean diffs for false positives).
-Results from the latest committed run (`eval/results/20260916T145510Z.*`, produced through
-the real service with the deterministic model stub `eval/mock_anthropic.py` - rerun with a
-real `ANTHROPIC_API_KEY` for production numbers):
-
-| variant | pass rate | defect recall | false-positive rate | cost per review | mean latency |
-| --- | --- | --- | --- | --- | --- |
-| baseline | 0.875 | 0.500 | 1.000 | $0.0228 | 3.05 s |
-| few_shot | 0.875 | 0.750 | n/a | $0.0228 | 2.94 s |
-| cot_rubric | 0.875 | 1.000 | n/a | $0.0228 | 2.95 s |
-
-## Performance
-
-Load-tested with k6 (`perf/k6-review.js`) against the full pipeline with the Anthropic API
-stubbed, 5 VUs for 60s, 51 requests, 0 failures
-(`perf/results/20260916T145121Z-summary.json`):
-
-| metric | value |
-| --- | --- |
-| p95 latency | 7.92 s |
-| p50 latency | 6.30 s |
-| throughput | 0.79 req/s |
-
-Latency is dominated by the Docker validation gate (compile + two JUnit runs per test
-file); the LLM call itself is ~50ms against the stub.
-
-## Operational hardening
-
-- **API-key auth** on write endpoints (`X-API-Key`, enabled when `COPILOTGUARD_API_KEY`
-  is set), **Bucket4j rate limiting** per key/IP, and a **per-run USD cost ceiling**
-  (`copilotguard.cost.max-usd-per-run`) that aborts runs over budget. See `SECURITY.md`
-  for the full threat model.
-- **Structured JSON logging** (logstash encoder) with a correlation id propagated from
-  the request (`X-Correlation-Id`) into every log line, the response header, and the
-  audit documents.
-- **Graceful degradation**: if the Anthropic API is unavailable, the run still completes
-  with the deterministic convention checks and is marked `PARTIAL` instead of failing.
-- **OpenAPI 3** via springdoc at `/swagger-ui` with examples on every endpoint.
-
-## Repository
-
-| Path | Purpose |
-| --- | --- |
-| `service/` | Java 21 + Spring Boot 3.3 service (Maven) |
-| `eval/` | Python 3.12 evaluation harness, fixtures, results |
-| `.github/workflows/` | CI (tests, format, coverage, Trivy), CD (multi-arch image, Azure OIDC deploy), dogfooding self-review |
-| `deploy/openshift/` | Alternative OpenShift deployment manifests |
-| `docs/adr/` | Architecture decision records |
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and the
-[ADRs](docs/adr/) for the rationale behind validation-in-Docker, the Mongo audit store,
-and structured tool-use output.
+- **A stub only confirms what you wrote into it.** My earlier recall figures, 0.50 to 1.00, came from answers written by hand in the stub.
+- **Code that never met the real API did not work.** The default model had been retired, the tool schema was invalid, and current
+  models refuse a forced tool call. Every test passed anyway.
+- **"Compiles and passes" is a weak check.** Pasted diffs were compiled in an empty folder, so only a test that checks nothing could pass.
+- **Read the comments, not only the counts.** 10 buggy programs had a comment near the right line, but only 4 had one that was right.
+- **Load finds other bugs.** Six reviews at once exposed a YAML object shared between threads and an unhandled half-finished answer.
+  They cost 2 reviews in the first setup and are fixed.

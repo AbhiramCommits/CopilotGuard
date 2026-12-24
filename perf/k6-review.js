@@ -1,5 +1,5 @@
-// CopilotGuard load test: exercises the full review pipeline (redaction -> LLM ->
-// Docker validation -> dual persistence) against a stubbed Anthropic API.
+// CopilotGuard load test: the full review pipeline (redaction -> LLM -> Docker validation ->
+// persistence), against whatever model is behind the service.
 //
 // Run:
 //   k6 run --vus 5 --duration 60s --summary-export=perf/results/<ts>-summary.json perf/k6-review.js
@@ -18,10 +18,9 @@ const DIFF = [
     'index 1111111..2222222 100644',
     '--- a/src/main/java/com/example/Report.java',
     '+++ b/src/main/java/com/example/Report.java',
-    '@@ -8,6 +8,9 @@ public class Report {',
+    '@@ -9,4 +9,7 @@ public class Report {',
     '     public String summarize(List<String> items) {',
     '         StringBuilder out = new StringBuilder();',
-    '+        // eval-fixture: perf_off_by_one',
     '+        for (int i = 0; i <= items.size(); i++) {',
     '+            out.append(items.get(i));',
     '+        }',
@@ -29,7 +28,26 @@ const DIFF = [
     '     }',
 ].join('\n');
 
+const SOURCE = `package com.example;
+
+import java.util.List;
+
+public class Report {
+
+    /** Joins the items, one per line. */
+
+    public String summarize(List<String> items) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i <= items.size(); i++) {
+            out.append(items.get(i));
+        }
+        return out.toString();
+    }
+}
+`;
+
 const PAYLOAD = JSON.stringify({
+    sourceFiles: {'src/main/java/com/example/Report.java': SOURCE},
     diff: DIFF,
     allowRedactedSend: false,
     testPromptTemplateId: 'generate_tests',
@@ -39,9 +57,9 @@ const PAYLOAD = JSON.stringify({
 export default function () {
     const response = http.post(`${BASE_URL}/api/v1/reviews`, PAYLOAD, {
         headers: {'Content-Type': 'application/json'},
-        timeout: '120s',
+        timeout: '300s',
     });
     check(response, {
-        'review accepted': (r) => r.status === 201 || r.status === 422,
+        'review complete': (r) => r.status === 201 && r.json('status') === 'SUCCEEDED',
     });
 }

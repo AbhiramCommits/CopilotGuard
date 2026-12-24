@@ -91,7 +91,6 @@ public class ReviewService {
     private final CostGuard costGuard;
     private final MeterRegistry meterRegistry;
     private final CopilotGuardProperties properties;
-    private final Yaml yaml = new Yaml();
 
     /** A failing test is returned too, never as accepted: it may have found a bug. */
     private static final Set<ValidationStatus> RETURNED_CONTENT =
@@ -520,7 +519,7 @@ public class ReviewService {
                 body = body + "\n\nSuggested fix: " + suggestion.suggestedFix();
             }
             comment.setBody(body);
-            comment.setSupportedByFailingTest(
+            comment.setChangeHasFailingTest(
                     hasFailingTest && suggestion.category() == CommentCategory.BUG);
             comment.setHumanVerdict(HumanVerdict.PENDING);
             saved.add(reviewCommentRepository.save(comment));
@@ -545,7 +544,7 @@ public class ReviewService {
         map.put("bannedApis", conventions.bannedApis());
         map.put("requiredTestAnnotations", conventions.requiredTestAnnotations());
         map.put("maxMethodLength", conventions.maxMethodLength());
-        return yaml.dump(map);
+        return new Yaml().dump(map);
     }
 
     private ReviewResponse toResponse(
@@ -596,7 +595,7 @@ public class ReviewService {
                                                 c.getSeverity().name(),
                                                 c.getCategory().name(),
                                                 c.getBody(),
-                                                c.isSupportedByFailingTest()))
+                                                c.isChangeHasFailingTest()))
                         .toList(),
                 discardedComments,
                 List.copyOf(degradations));

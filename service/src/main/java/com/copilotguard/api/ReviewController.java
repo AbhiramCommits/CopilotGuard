@@ -184,6 +184,6 @@ public class ReviewController {
                         saved.getSeverity().name(),
                         saved.getCategory().name(),
                         saved.getBody(),
-                        saved.isSupportedByFailingTest()));
+                        saved.isChangeHasFailingTest()));
     }
 }

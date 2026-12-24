@@ -30,7 +30,9 @@ def clean(source, description):
         if line.startswith("import") and line[7:].rstrip(";") not in HELPERS
     ]
     body = [line for line in lines if not line.startswith("import")]
-    doc = ["/**", *(f" * {line.replace('*/', '* /')}".rstrip() for line in description), " */"] if description else []
+    doc = [f" * {line.replace('*/', '* /')}".rstrip() for line in description]
+    if doc:
+        doc = ["/**", *doc, " */"]
     return "\n".join(["package com.example;", "", *imports, "", *doc, *body]) + "\n"
 
 
@@ -56,7 +58,9 @@ def main():
     parser.add_argument("checkout", type=Path)
     args = parser.parse_args()
     root = args.checkout
-    helpers = {name: clean((root / f"java_programs/{name}.java").read_text(), []) for name in HELPERS}
+    helpers = {
+        name: clean((root / f"java_programs/{name}.java").read_text(), []) for name in HELPERS
+    }
     cases = []
     for fixed_file in sorted((root / "correct_java_programs").glob("*.java")):
         name = fixed_file.stem

@@ -35,6 +35,13 @@ class AnthropicLlmClientTest {
 
     private AnthropicLlmClient client(
             int maxAttempts, Map<String, CopilotGuardProperties.ModelPrice> prices) {
+        return client(maxAttempts, prices, Duration.ofSeconds(30));
+    }
+
+    private AnthropicLlmClient client(
+            int maxAttempts,
+            Map<String, CopilotGuardProperties.ModelPrice> prices,
+            Duration timeout) {
         CopilotGuardProperties properties =
                 new CopilotGuardProperties(
                         "test-key",
@@ -44,7 +51,7 @@ class AnthropicLlmClientTest {
                                 "2023-06-01",
                                 8192,
                                 maxAttempts,
-                                Duration.ofSeconds(30),
+                                timeout,
                                 prices),
                         null,
                         null,
@@ -59,6 +66,20 @@ class AnthropicLlmClientTest {
                         "default",
                         new CopilotGuardProperties.ModelPrice(
                                 new BigDecimal("3"), new BigDecimal("15"))));
+    }
+
+    @Test
+    void anAnswerThatBreaksOffHalfWayIsAnLlmFailure() {
+        WM.stubFor(
+                post(urlEqualTo("/v1/messages"))
+                        .willReturn(
+                                aResponse()
+                                        .withBody(testsResponse())
+                                        .withChunkedDribbleDelay(2, 4000)));
+
+        AnthropicLlmClient client = client(1, Map.of(), Duration.ofMillis(500));
+
+        assertThatThrownBy(() -> client.generateTests("prompt")).isInstanceOf(LlmException.class);
     }
 
     @Test

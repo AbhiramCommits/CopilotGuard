@@ -34,5 +34,5 @@ public record ReviewResponse(
             String severity,
             String category,
             String body,
-            boolean supportedByFailingTest) {}
+            boolean changeHasFailingTest) {}
 }

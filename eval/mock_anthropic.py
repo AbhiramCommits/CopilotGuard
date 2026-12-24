@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic stub for the Anthropic Messages API.
 
-Used to run the evaluation harness end-to-end without an API key. The behavior is
-intentionally simple and documented so that results produced against this stub can be
-reproduced and later compared with a real-model run (just point the service at the real
-API and rerun run_eval.py).
+It lets the pipeline run without a key. Its answers are written by hand, including which defects
+each prompt variant "finds": they test the plumbing and say nothing about a model.
 
 Behavior:
 - submit_tests returns one passing self-contained JUnit 5 file per fixture that covers
@@ -167,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")
-        tool = (body.get("tool_choice") or {}).get("name") or ""
+        tool = next((tool["name"] for tool in body.get("tools") or []), "")
         prompt = ""
         for message in body.get("messages", []):
             if message.get("role") == "user":

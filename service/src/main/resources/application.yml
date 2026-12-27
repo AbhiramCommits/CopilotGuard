@@ -1,6 +1,9 @@
 spring:
   application:
     name: copilotguard
+  # Jackson 3 would reject a request that leaves out a boolean such as allowRedactedSend.
+  jackson:
+    use-jackson2-defaults: true
   datasource:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/copilotguard}
     username: ${POSTGRES_USER:copilotguard}
@@ -9,9 +12,8 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
-  data:
-    mongodb:
-      uri: ${MONGO_URI:mongodb://localhost:27017/copilotguard}
+  mongodb:
+    uri: ${MONGO_URI:mongodb://localhost:27017/copilotguard}
 
 springdoc:
   swagger-ui:

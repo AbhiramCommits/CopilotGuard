@@ -3,11 +3,6 @@ package com.copilotguard.llm;
 import com.copilotguard.config.CopilotGuardProperties;
 import com.copilotguard.domain.CommentCategory;
 import com.copilotguard.domain.Severity;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -19,6 +14,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 @Component
 public class AnthropicLlmClient implements LlmClient {
@@ -104,12 +104,12 @@ public class AnthropicLlmClient implements LlmClient {
         CommentCategory category = parseEnum(node, "category", CommentCategory.class);
         String body = requireText(node, "body");
         String suggestedFix =
-                node.path("suggestedFix").isTextual() ? node.path("suggestedFix").asText() : null;
+                node.path("suggestedFix").isString() ? node.path("suggestedFix").asString() : null;
         return new ReviewCommentSuggestion(file, line, severity, category, body, suggestedFix);
     }
 
     private static <E extends Enum<E>> E parseEnum(JsonNode node, String field, Class<E> type) {
-        String value = node.path(field).asText(null);
+        String value = node.path(field).asString(null);
         if (value == null) {
             throw new LlmException("comment field '" + field + "' is required");
         }
@@ -121,7 +121,7 @@ public class AnthropicLlmClient implements LlmClient {
     }
 
     private static String requireText(JsonNode node, String field) {
-        String value = node.path(field).asText(null);
+        String value = node.path(field).asString(null);
         if (value == null || value.isBlank()) {
             throw new LlmException("field '" + field + "' is required");
         }
@@ -221,7 +221,7 @@ public class AnthropicLlmClient implements LlmClient {
         toolChoice.put("disable_parallel_tool_use", true);
         try {
             return objectMapper.writeValueAsString(body);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new LlmException("failed to serialize Anthropic request", ex);
         }
     }
@@ -231,17 +231,17 @@ public class AnthropicLlmClient implements LlmClient {
         JsonNode root;
         try {
             root = objectMapper.readTree(responseBody);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new LlmException("unparseable Anthropic response", ex);
         }
-        String stopReason = root.path("stop_reason").asText("");
+        String stopReason = root.path("stop_reason").asString("");
         if (UNUSABLE_STOP_REASONS.contains(stopReason)) {
             throw new LlmException("model stopped with '" + stopReason + "', output discarded");
         }
         JsonNode toolInput = null;
         for (JsonNode block : root.path("content")) {
-            if (expectedTool.equals(block.path("name").asText())
-                    && "tool_use".equals(block.path("type").asText())) {
+            if (expectedTool.equals(block.path("name").asString())
+                    && "tool_use".equals(block.path("type").asString())) {
                 toolInput = block.path("input");
                 break;
             }
@@ -253,7 +253,7 @@ public class AnthropicLlmClient implements LlmClient {
         JsonNode usage = root.path("usage");
         int tokensIn = usage.path("input_tokens").asInt(0);
         int tokensOut = usage.path("output_tokens").asInt(0);
-        String model = root.path("model").asText(properties.anthropic().model());
+        String model = root.path("model").asString(properties.anthropic().model());
         return new LlmExchange(
                 toolInput,
                 requestBody,

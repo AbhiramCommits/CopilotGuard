@@ -1,9 +1,6 @@
 package com.copilotguard.github;
 
 import com.copilotguard.config.CopilotGuardProperties;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -11,6 +8,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 @Component
 public class GitHubClient {
@@ -58,17 +58,17 @@ public class GitHubClient {
                         .body(String.class);
         try {
             JsonNode root = objectMapper.readTree(body);
-            String baseSha = root.path("base").path("sha").asText();
-            String headSha = root.path("head").path("sha").asText();
-            String cloneUrl = root.path("head").path("repo").path("clone_url").asText("");
+            String baseSha = root.path("base").path("sha").asString();
+            String headSha = root.path("head").path("sha").asString();
+            String cloneUrl = root.path("head").path("repo").path("clone_url").asString("");
             if (cloneUrl.isBlank()) {
-                cloneUrl = root.path("base").path("repo").path("clone_url").asText("");
+                cloneUrl = root.path("base").path("repo").path("clone_url").asString("");
             }
             if (baseSha.isBlank() || headSha.isBlank()) {
                 throw new GitHubException("PR metadata missing base/head sha");
             }
             return new PrInfo(baseSha, headSha, cloneUrl);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new GitHubException("failed to parse PR metadata", ex);
         }
     }

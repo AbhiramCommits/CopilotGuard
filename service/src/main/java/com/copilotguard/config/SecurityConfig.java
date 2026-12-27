@@ -1,7 +1,7 @@
 package com.copilotguard.config;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.security.SecurityProperties;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -17,7 +17,7 @@ import org.springframework.util.StringUtils;
 public class SecurityConfig {
 
     @Bean
-    @Order(SecurityProperties.BASIC_AUTH_ORDER - 10)
+    @Order(SecurityFilterProperties.BASIC_AUTH_ORDER - 10)
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             @Value("${copilotguard.api-key:}") String apiKey,

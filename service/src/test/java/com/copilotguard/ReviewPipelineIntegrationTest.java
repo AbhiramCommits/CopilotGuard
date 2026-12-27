@@ -30,10 +30,6 @@ import com.copilotguard.domain.ReviewRunRepository;
 import com.copilotguard.domain.ReviewRunStatus;
 import com.copilotguard.domain.ValidationStatus;
 import com.copilotguard.metrics.MetricsSummary;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import java.io.IOException;
@@ -49,22 +45,28 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.platform.console.ConsoleLauncher;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.MongoDBContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mongodb.MongoDBContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@AutoConfigureObservability(tracing = false)
+@AutoConfigureMetrics
+@AutoConfigureTestRestTemplate
 @Testcontainers
 class ReviewPipelineIntegrationTest {
 
@@ -163,8 +165,8 @@ class ReviewPipelineIntegrationTest {
                     "");
 
     @Container @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static final PostgreSQLContainer POSTGRES =
+            new PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"));
 
     @Container @ServiceConnection
     static final MongoDBContainer MONGO = new MongoDBContainer(DockerImageName.parse("mongo:7"));
@@ -219,7 +221,7 @@ class ReviewPipelineIntegrationTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
-    void setUp() throws JsonProcessingException {
+    void setUp() throws JacksonException {
         WM.resetAll();
         stubAnthropic(
                 testGenResponse(
@@ -413,7 +415,7 @@ class ReviewPipelineIntegrationTest {
                                 DIFF_WITH_AWS_KEY, null, null, null, null, false, null, null),
                         String.class);
 
-        assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         assertThat(blocked.getBody()).contains("aws_key", "allowRedactedSend");
 
         ReviewRun failedRun = reviewRunRepository.findAll().get(0);
@@ -456,7 +458,7 @@ class ReviewPipelineIntegrationTest {
     }
 
     @Test
-    void retriesRateLimitedReviewCallWithBackoff() throws JsonProcessingException {
+    void retriesRateLimitedReviewCallWithBackoff() throws JacksonException {
         WM.resetAll();
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
@@ -632,8 +634,7 @@ class ReviewPipelineIntegrationTest {
     }
 
     @Test
-    void llmOutageDegradesToPartialButStillRunsDeterministicChecks()
-            throws JsonProcessingException {
+    void llmOutageDegradesToPartialButStillRunsDeterministicChecks() throws JacksonException {
         WM.resetAll();
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
@@ -889,7 +890,7 @@ class ReviewPipelineIntegrationTest {
     }
 
     private String testGenResponse(String path1, String content1, String path2, String content2)
-            throws JsonProcessingException {
+            throws JacksonException {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("id", "msg_test_1");
         root.put("type", "message");
@@ -911,7 +912,7 @@ class ReviewPipelineIntegrationTest {
         return objectMapper.writeValueAsString(root);
     }
 
-    private String reviewResponse() throws JsonProcessingException {
+    private String reviewResponse() throws JacksonException {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("id", "msg_review_1");
         root.put("type", "message");

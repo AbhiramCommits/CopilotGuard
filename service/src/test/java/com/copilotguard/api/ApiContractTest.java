@@ -2,6 +2,7 @@ package com.copilotguard.api;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -30,7 +31,6 @@ import com.copilotguard.llm.LlmException;
 import com.copilotguard.metrics.MetricsService;
 import com.copilotguard.metrics.MetricsSummary;
 import com.copilotguard.service.ReviewService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -38,14 +38,16 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthEndpoint;
-import org.springframework.boot.actuate.health.Status;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.health.actuate.endpoint.HealthDescriptor;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.IndicatedHealthDescriptor;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
 @WebMvcTest(controllers = {HealthController.class, ReviewController.class, MetricsController.class})
 @Import({SecurityConfig.class, ApiKeyAuthFilter.class})
@@ -55,23 +57,23 @@ class ApiContractTest {
 
     @Autowired ObjectMapper objectMapper;
 
-    @MockBean HealthEndpoint healthEndpoint;
+    @MockitoBean HealthEndpoint healthEndpoint;
 
-    @MockBean ReviewService reviewService;
+    @MockitoBean ReviewService reviewService;
 
-    @MockBean ReviewRunRepository reviewRunRepository;
+    @MockitoBean ReviewRunRepository reviewRunRepository;
 
-    @MockBean PromptAuditRepository promptAuditRepository;
+    @MockitoBean PromptAuditRepository promptAuditRepository;
 
-    @MockBean GeneratedTestRepository generatedTestRepository;
+    @MockitoBean GeneratedTestRepository generatedTestRepository;
 
-    @MockBean ReviewCommentRepository reviewCommentRepository;
+    @MockitoBean ReviewCommentRepository reviewCommentRepository;
 
-    @MockBean MetricsService metricsService;
+    @MockitoBean MetricsService metricsService;
 
     @Test
     void healthReturnsUp() throws Exception {
-        Health health = Health.status(Status.UP).build();
+        HealthDescriptor health = healthWith(Status.UP);
         when(healthEndpoint.health()).thenReturn(health);
 
         mockMvc.perform(get("/api/v1/health"))
@@ -81,7 +83,7 @@ class ApiContractTest {
 
     @Test
     void healthReturnsServiceUnavailableWhenDown() throws Exception {
-        Health health = Health.status(Status.DOWN).build();
+        HealthDescriptor health = healthWith(Status.DOWN);
         when(healthEndpoint.health()).thenReturn(health);
 
         mockMvc.perform(get("/api/v1/health")).andExpect(status().isServiceUnavailable());
@@ -131,6 +133,15 @@ class ApiContractTest {
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.generatedTests[0].accepted").value(true))
                 .andExpect(jsonPath("$.comments[0].severity").value("BLOCKER"));
+    }
+
+    @Test
+    void createReviewAcceptsARequestWithoutAllowRedactedSend() throws Exception {
+        mockMvc.perform(
+                        post("/api/v1/reviews")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"diff\": \"diff --git a/A b/A\"}"))
+                .andExpect(status().isCreated());
     }
 
     @Test
@@ -356,5 +367,11 @@ class ApiContractTest {
                 .andExpect(jsonPath("$.humanOverrideRate").value(0.1))
                 .andExpect(jsonPath("$.rejectionReasons[0].category").value("BUG"))
                 .andExpect(jsonPath("$.rejectionReasons[0].count").value(2));
+    }
+
+    private static HealthDescriptor healthWith(Status status) {
+        IndicatedHealthDescriptor health = mock(IndicatedHealthDescriptor.class);
+        when(health.getStatus()).thenReturn(status);
+        return health;
     }
 }

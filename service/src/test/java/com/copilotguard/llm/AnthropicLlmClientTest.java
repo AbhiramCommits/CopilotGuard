@@ -10,10 +10,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.copilotguard.config.CopilotGuardProperties;
 import com.copilotguard.domain.CommentCategory;
 import com.copilotguard.domain.Severity;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
@@ -22,6 +18,10 @@ import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 class AnthropicLlmClientTest {
 
@@ -153,12 +153,12 @@ class AnthropicLlmClientTest {
 
         JsonNode request = MAPPER.readTree(client(1).reviewDiff("prompt").rawRequest());
 
-        assertThat(request.at("/tool_choice/type").asText()).isEqualTo("auto");
+        assertThat(request.at("/tool_choice/type").asString()).isEqualTo("auto");
         JsonNode item = request.at("/tools/0/input_schema/properties/comments/items");
         assertThat(request.at("/tools/0/strict").asBoolean()).isTrue();
         assertThat(item.path("additionalProperties").asBoolean(true)).isFalse();
         assertThat(item.at("/properties/line/type"))
-                .extracting(JsonNode::asText)
+                .extracting(JsonNode::asString)
                 .containsExactly("integer", "null");
     }
 

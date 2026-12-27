@@ -18,10 +18,6 @@ import com.copilotguard.domain.GeneratedTestRepository;
 import com.copilotguard.domain.ReviewCommentRepository;
 import com.copilotguard.domain.ReviewRunRepository;
 import com.copilotguard.domain.ValidationStatus;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -34,20 +30,26 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.platform.console.ConsoleLauncher;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.MongoDBContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mongodb.MongoDBContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 @Testcontainers
 class ValidationGateIntegrationTest {
 
@@ -196,8 +198,8 @@ class ValidationGateIntegrationTest {
                     "");
 
     @Container @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static final PostgreSQLContainer POSTGRES =
+            new PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"));
 
     @Container @ServiceConnection
     static final MongoDBContainer MONGO = new MongoDBContainer(DockerImageName.parse("mongo:7"));
@@ -388,7 +390,7 @@ class ValidationGateIntegrationTest {
                         });
     }
 
-    private void stubAnthropic() throws JsonProcessingException {
+    private void stubAnthropic() throws JacksonException {
         WM.stubFor(
                 post(urlEqualTo("/v1/messages"))
                         .withRequestBody(
@@ -432,7 +434,7 @@ class ValidationGateIntegrationTest {
                         .willReturn(aResponse().withStatus(404)));
     }
 
-    private String testGenResponse() throws JsonProcessingException {
+    private String testGenResponse() throws JacksonException {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("id", "msg_test_1");
         root.put("type", "message");
@@ -474,7 +476,7 @@ class ValidationGateIntegrationTest {
         return objectMapper.writeValueAsString(root);
     }
 
-    private String reviewResponse() throws JsonProcessingException {
+    private String reviewResponse() throws JacksonException {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("id", "msg_review_1");
         root.put("type", "message");

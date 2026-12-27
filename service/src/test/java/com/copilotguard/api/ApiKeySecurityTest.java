@@ -14,18 +14,18 @@ import com.copilotguard.domain.ReviewCommentRepository;
 import com.copilotguard.domain.ReviewRunRepository;
 import com.copilotguard.metrics.MetricsService;
 import com.copilotguard.service.ReviewService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
 @WebMvcTest(controllers = {ReviewController.class, MetricsController.class})
 @Import({SecurityConfig.class, ApiKeyAuthFilter.class})
@@ -36,17 +36,17 @@ class ApiKeySecurityTest {
 
     @Autowired ObjectMapper objectMapper;
 
-    @MockBean ReviewService reviewService;
+    @MockitoBean ReviewService reviewService;
 
-    @MockBean ReviewRunRepository reviewRunRepository;
+    @MockitoBean ReviewRunRepository reviewRunRepository;
 
-    @MockBean PromptAuditRepository promptAuditRepository;
+    @MockitoBean PromptAuditRepository promptAuditRepository;
 
-    @MockBean GeneratedTestRepository generatedTestRepository;
+    @MockitoBean GeneratedTestRepository generatedTestRepository;
 
-    @MockBean ReviewCommentRepository reviewCommentRepository;
+    @MockitoBean ReviewCommentRepository reviewCommentRepository;
 
-    @MockBean MetricsService metricsService;
+    @MockitoBean MetricsService metricsService;
 
     private static final String VALID_DIFF = "diff --git a/A b/A\n@@ -1 +1 @@\n-x\n+y";
 
